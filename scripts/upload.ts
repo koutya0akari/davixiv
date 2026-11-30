@@ -97,10 +97,13 @@ if (!paperId) {
 }
 const { data: ver, error: verr } = await sb
   .from("versions")
-  .insert({ paper_id: paperId, n: 0, pdf_path: pdfKey, source_paths: [texKey], pages: stamped.pages, note: opt.note, uploaded_by: ownerId })
+  .insert({ paper_id: paperId, n, pdf_path: pdfKey, source_paths: [texKey], pages: stamped.pages, note: opt.note, uploaded_by: ownerId })
   .select("n")
   .single();
-if (verr) fail(`版を登録できない: ${verr.message}`);
+if (verr) {
+  if (verr.message.includes("version_conflict")) fail(`ほかの版が先に登録された. もう一度実行する (アップロードした ${folder} は使われない)`);
+  fail(`版を登録できない: ${verr.message}`);
+}
 
 console.log(`${slug} v${ver!.n} を登録した (${stamped.pages ?? "?"} ページ, 印字${stamped.stamped ? "あり" : "なし"}): /abs/${slug}`);
 const site = process.env.SITE_URL;

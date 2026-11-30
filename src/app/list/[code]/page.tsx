@@ -4,15 +4,16 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { PaperList } from "@/components/PaperEntry";
 import { getCategories, getPapers } from "@/lib/data";
+import { safeDecode } from "@/lib/env";
 
 export async function generateMetadata({ params }: PageProps<"/list/[code]">): Promise<Metadata> {
-  const code = decodeURIComponent((await params).code);
+  const code = safeDecode((await params).code);
   const cat = (await getCategories()).find((c) => c.code === code);
   return { title: cat ? `${cat.code} ${cat.ja}` : code };
 }
 
 async function CategoryBody({ params }: Pick<PageProps<"/list/[code]">, "params">) {
-  const code = decodeURIComponent((await params).code);
+  const code = safeDecode((await params).code);
   const [cats, papers] = await Promise.all([getCategories(), getPapers()]);
   const cat = cats.find((c) => c.code === code);
   if (!cat) notFound();

@@ -1,6 +1,6 @@
 "use server";
 import { updateTag } from "next/cache";
-import { SLUG_RE } from "@/lib/env";
+import { SLUG_RE, isOwnPath } from "@/lib/env";
 import { createClient } from "@/lib/supabase/server";
 
 export type SubmitInput = {
@@ -16,13 +16,17 @@ export type SubmitInput = {
   sections: string[];
   macros: Record<string, string>;
   note: string;
-  /** 新しい版のファイル. revise で null なら情報の編集だけを行う. */
-  files: { pdfPath: string; sourcePaths: string[]; pages: number | null } | null;
+  /** 新しい版のファイル. revise で null なら情報の編集だけを行う.
+   *  n は PDF に印字した版番号. データベースの採番と違えば (同時に改訂されたなど) 登録しない. */
+  files: { n: number; pdfPath: string; sourcePaths: string[]; pages: number | null } | null;
 };
 
 export type SubmitResult = { ok: true; slug: string; n: number | null } | { ok: false; error: string };
 
 const clean = (xs: string[]) => [...new Set(xs.map((x) => x.trim()).filter(Boolean))];
+
+// 大きさの上限 (supabase/schema.sql の check 制約と合わせる).
+const LIMITS = { authors: 100, tags: 50, crossLists: 10, sections: 500, sectionsChars: 50000, macrosChars: 100000, sources: 50 };
 
 export async function submitPaper(input: SubmitInput): Promise<SubmitResult> {
   const supabase = await createClient();
@@ -36,27 +40,49 @@ export async function submitPaper(input: SubmitInput): Promise<SubmitResult> {
   if (!input.title.trim()) return { ok: false, error: "タイトルが空である." };
   if (input.mode === "new" && !input.files) return { ok: false, error: "PDF がない." };
   if (input.files) {
-    const own = (p: string) => p.startsWith(`${user.id}/`);
+    const own = (p: string) => isOwnPath(p, user.id);
     if (!own(input.files.pdfPath) || !input.files.sourcePaths.every(own))
       return { ok: false, error: "ファイルの置き場所が不正である." };
+    if (input.files.sourcePaths.length > LIMITS.sources) return { ok: false, error: `ソースは ${LIMITS.sources} 個までにする.` };
+    if (!Number.isInteger(input.files.n) || input.files.n < 1) return { ok: false, error: "版番号が不正である." };
   }
+  const authors = clean(input.authors);
+  const tags = clean(input.tags);
+  if (authors.length > LIMITS.authors) return { ok: false, error: `著者は ${LIMITS.authors} 人までにする.` };
+  if (tags.length > LIMITS.tags) return { ok: false, error: `タグは ${LIMITS.tags} 個までにする.` };
+  if (
+    !Array.isArray(input.sections) ||
+    !input.sections.every((x) => typeof x === "string") ||
+    input.sections.length > LIMITS.sections ||
+    input.sections.join("").length > LIMITS.sectionsChars
+  )
+    return { ok: false, error: "目次が大きすぎる." };
+  const macros = input.macros ?? {};
+  if (
+    typeof macros !== "object" ||
+    Array.isArray(macros) ||
+    !Object.values(macros).every((x) => typeof x === "string") ||
+    JSON.stringify(macros).length > LIMITS.macrosChars
+  )
+    return { ok: false, error: "数式マクロが大きすぎる." };
   const { data: cats } = await supabase.from("categories").select("code");
   const codes = new Set((cats ?? []).map((c) => c.code as string));
   if (!codes.has(input.category)) return { ok: false, error: `分野 ${input.category} がない.` };
   const crossLists = clean(input.crossLists).filter((c) => c !== input.category);
   const badCross = crossLists.filter((c) => !codes.has(c));
   if (badCross.length) return { ok: false, error: `分野 ${badCross.join(", ")} がない.` };
+  if (crossLists.length > LIMITS.crossLists) return { ok: false, error: `副分野は ${LIMITS.crossLists} 個までにする.` };
 
   const fields = {
     category: input.category,
     cross_lists: crossLists,
     title: input.title.trim(),
     subtitle: input.subtitle.trim() || null,
-    authors: clean(input.authors),
-    tags: clean(input.tags),
+    authors,
+    tags,
     abstract: input.abstract.trim(),
     sections: input.sections,
-    macros: input.macros,
+    macros,
   };
 
   let paperId: string;
@@ -86,7 +112,7 @@ export async function submitPaper(input: SubmitInput): Promise<SubmitResult> {
       .from("versions")
       .insert({
         paper_id: paperId,
-        n: 0, // データベースのトリガーが採番する
+        n: input.files.n, // トリガーが採番と照らし合わせ, 違えば拒む
         pdf_path: input.files.pdfPath,
         source_paths: input.files.sourcePaths,
         pages: input.files.pages,
@@ -97,6 +123,8 @@ export async function submitPaper(input: SubmitInput): Promise<SubmitResult> {
       .single();
     if (error) {
       if (input.mode === "new") await supabase.from("papers").delete().eq("id", paperId);
+      if (error.message.includes("version_conflict"))
+        return { ok: false, error: "ほかの版が先に登録された. ページを読み込み直してから, もう一度送信する." };
       return { ok: false, error: `版を登録できない: ${error.message}` };
     }
     n = data.n;

@@ -9,8 +9,9 @@ export type TexInfo = {
   macros: Record<string, string>;
 };
 
-function stripComments(s: string): string {
-  return s.replace(/(?<!\\)%.*$/gm, "");
+/** % から行末までを消す. \% は文字なので残し, \\% (改行の直後のコメント) は消す. */
+export function stripComments(s: string): string {
+  return s.replace(/(^|[^\\])((?:\\\\)*)%.*$/gm, "$1$2");
 }
 
 /** s[i] === "{" から対応する "}" までの中身と, その直後の位置. */

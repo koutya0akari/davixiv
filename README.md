@@ -27,7 +27,7 @@
 ### 1. Supabase
 
 1. https://supabase.com でプロジェクトを作る.
-2. SQL Editor に `supabase/schema.sql` の全文を貼って実行する (何度実行してもよい).
+2. SQL Editor に `supabase/schema.sql` の全文を貼って実行する (何度実行してもよい. `schema.sql` を更新したら, 既存のプロジェクトでももう一度実行する).
 3. Project Settings > API (API Keys) から Project URL と publishable key を `.env.local` に書く (`.env.example` を写す).
 
 ### 2. Google ログイン
@@ -66,5 +66,7 @@ node --env-file=.env.local scripts/upload.ts --owner you@gmail.com --category ma
 ## 制限
 
 - Supabase の無料枠: Storage 1GB, 1 ファイル 50MB. 7 日間アクセスがないとプロジェクトが一時停止する.
+- 1 人が置けるファイルは合計 200MB まで (`supabase/schema.sql` の `papers_storage_quota` で変える).
+- 大きさの上限 (著者 100 人, タグ 50 個, 副分野 10 個, 目次 500 項目, ソース 50 個など) は `schema.sql` の check 制約と `src/app/actions.ts` の `LIMITS` の両方にある. 変えるときは両方を直す.
 - 原稿のソースとして置けるのは `.tex .bib .bbl .sty .cls .bst .txt`. 画像は置けない.
 - コメント (議論) 機能はまだない. 原稿ごとの ID (`papers.id`, `slug`) は安定しているので, 後から表を足して付けられる.

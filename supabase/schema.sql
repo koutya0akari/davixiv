@@ -62,6 +62,31 @@ create table if not exists public.papers (
   updated_at  timestamptz not null default now()
 );
 create index if not exists papers_category_idx on public.papers (category);
+
+-- 大きさの上限 (src/app/actions.ts の LIMITS と合わせる). API を直接呼ばれても守られるよう表に付ける.
+alter table public.papers drop constraint if exists papers_size_limits;
+alter table public.papers add constraint papers_size_limits check (
+  cardinality(authors) <= 100
+  and cardinality(tags) <= 50
+  and cardinality(cross_lists) <= 10
+  and cardinality(sections) <= 500
+  and length(array_to_string(sections, '')) <= 50000
+  and jsonb_typeof(macros) = 'object'
+  and length(macros::text) <= 100000
+);
+
+-- 作成日時と更新日時はデータベースが決める (未来の日時で「最近の更新」の先頭に居座るのを防ぐ).
+create or replace function public.stamp_paper_times() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  new.created_at := now();
+  new.updated_at := now();
+  return new;
+end $$;
+
+drop trigger if exists before_paper_insert on public.papers;
+create trigger before_paper_insert before insert on public.papers
+  for each row execute function public.stamp_paper_times();
 create index if not exists papers_updated_idx on public.papers (updated_at desc);
 
 create table if not exists public.versions (
@@ -76,6 +101,17 @@ create table if not exists public.versions (
   primary key (paper_id, n)
 );
 
+alter table public.versions drop constraint if exists versions_size_limits;
+alter table public.versions add constraint versions_size_limits check (cardinality(source_paths) <= 50);
+
+-- Storage のパスがログイン中の利用者のフォルダの中にあり, 空・"."・".." の部分を含まないか.
+create or replace function public.is_own_path(path text) returns boolean
+language sql stable set search_path = '' as $$
+  select auth.uid() is not null
+     and starts_with(path, auth.uid()::text || '/')
+     and path !~ '(^|/)\.{0,2}(/|$)'
+$$;
+
 -- 版を足したら原稿の更新日時を進める.
 create or replace function public.touch_paper() returns trigger
 language plpgsql security definer set search_path = '' as $$
@@ -89,11 +125,20 @@ create trigger on_version_added after insert on public.versions
   for each row execute function public.touch_paper();
 
 -- 版番号と投稿日時はデータベースが決める (欠番や日付の偽装を防ぐ).
+-- n に 1 以上を渡したとき (PDF に印字した番号) は, 採番と違えば version_conflict で拒む.
+-- 0 か null を渡したときは採番した番号をそのまま使う.
 create or replace function public.number_version() returns trigger
 language plpgsql set search_path = '' as $$
+declare
+  expected int;
 begin
   perform 1 from public.papers where id = new.paper_id for update;
-  new.n := coalesce((select max(n) from public.versions where paper_id = new.paper_id), 0) + 1;
+  expected := coalesce((select max(n) from public.versions where paper_id = new.paper_id), 0) + 1;
+  if coalesce(new.n, 0) <> 0 and new.n <> expected then
+    raise exception 'version_conflict: v% として印字されたが, 次の版は v% である', new.n, expected
+      using errcode = '40001';
+  end if;
+  new.n := expected;
   new.created_at := now();
   return new;
 end $$;
@@ -147,6 +192,8 @@ create policy "versions: insert own paper" on public.versions for insert
   to authenticated with check (
     uploaded_by = auth.uid()
     and exists (select 1 from public.papers p where p.id = paper_id and p.owner = auth.uid())
+    and public.is_own_path(pdf_path)
+    and not exists (select 1 from unnest(source_paths) s where not public.is_own_path(s))
   );
 drop policy if exists "versions: update note" on public.versions;
 create policy "versions: update note" on public.versions for update
@@ -162,10 +209,28 @@ values ('papers', 'papers', true, 52428800,
 on conflict (id) do update set public = excluded.public,
   file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
 
+-- ログイン中の利用者が papers バケットに置いたファイルの合計 (バイト).
+-- 利用者ごとの容量の上限 (既定 200MB). すでに置いたファイルの合計で判定するので,
+-- 上限の直前から 1 ファイル (最大 50MB) までははみ出せる. 値は下の関数で変える.
+create or replace function public.papers_storage_used() returns bigint
+language sql stable security definer set search_path = '' as $$
+  select coalesce(sum((o.metadata->>'size')::bigint), 0)
+  from storage.objects o
+  where o.bucket_id = 'papers' and (storage.foldername(o.name))[1] = auth.uid()::text
+$$;
+
+create or replace function public.papers_storage_quota() returns bigint
+language sql immutable set search_path = '' as $$ select 200::bigint * 1024 * 1024 $$;
+
+revoke execute on function public.papers_storage_used() from public, anon;
+grant execute on function public.papers_storage_used() to authenticated;
+
 drop policy if exists "papers bucket: upload own folder" on storage.objects;
 create policy "papers bucket: upload own folder" on storage.objects for insert
   to authenticated with check (
-    bucket_id = 'papers' and (storage.foldername(name))[1] = auth.uid()::text
+    bucket_id = 'papers'
+    and (storage.foldername(name))[1] = auth.uid()::text
+    and public.papers_storage_used() < public.papers_storage_quota()
   );
 
 -- ================================================================ 分野の初期データ (arXiv の math + math-ph)
