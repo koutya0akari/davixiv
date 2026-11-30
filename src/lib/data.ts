@@ -1,5 +1,10 @@
 // 公開データの読み取り. 結果はキャッシュし, 投稿・改訂のたびに "papers" タグで破棄する.
-import { cacheLife, cacheTag } from "next/cache";
+//
+// 'use cache' (Cache Components) ではなく unstable_cache を使う. Cloudflare Workers (OpenNext) では
+// Cache Components がまだ正式に動かず, キャッシュを破棄した直後の再描画が 500 や応答なしになるため.
+// https://github.com/opennextjs/opennextjs-cloudflare/pull/1318
+// https://github.com/opennextjs/opennextjs-cloudflare/issues/1464
+import { unstable_cache } from "next/cache";
 import { supabaseConfigured } from "@/lib/env";
 import { createPublicClient } from "@/lib/supabase/public";
 
@@ -50,10 +55,12 @@ function normalize(p: Paper): Paper {
   return { ...p, versions: [...(p.versions ?? [])].sort((a, b) => a.n - b.n) };
 }
 
-export async function getCategories(): Promise<Category[]> {
-  "use cache";
-  cacheTag("categories");
-  cacheLife("days");
+const DAY = 60 * 60 * 24;
+const HOUR = 60 * 60;
+
+export const getCategories = unstable_cache(loadCategories, ["categories"], { tags: ["categories"], revalidate: DAY });
+
+async function loadCategories(): Promise<Category[]> {
   if (!supabaseConfigured) return [];
   const { data, error } = await createPublicClient()
     .from("categories")
@@ -65,10 +72,9 @@ export async function getCategories(): Promise<Category[]> {
 }
 
 /** すべての原稿 (更新の新しい順). */
-export async function getPapers(): Promise<Paper[]> {
-  "use cache";
-  cacheTag("papers");
-  cacheLife("hours");
+export const getPapers = unstable_cache(loadPapers, ["papers"], { tags: ["papers"], revalidate: HOUR });
+
+async function loadPapers(): Promise<Paper[]> {
   if (!supabaseConfigured) return [];
   const { data, error } = await createPublicClient()
     .from("papers")
@@ -79,10 +85,9 @@ export async function getPapers(): Promise<Paper[]> {
   return (data as Paper[]).map(normalize).filter((p) => p.versions.length > 0);
 }
 
-export async function getPaper(slug: string): Promise<Paper | null> {
-  "use cache";
-  cacheTag("papers");
-  cacheLife("hours");
+export const getPaper = unstable_cache(loadPaper, ["paper"], { tags: ["papers"], revalidate: HOUR });
+
+async function loadPaper(slug: string): Promise<Paper | null> {
   if (!supabaseConfigured) return null;
   const { data, error } = await createPublicClient()
     .from("papers")

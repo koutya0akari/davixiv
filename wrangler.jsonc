@@ -1,0 +1,56 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // ダッシュボードの Worker 名と同じにする.
+  "name": "davixiv",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-11-27",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "observability": {
+    "enabled": true
+  },
+  "services": [
+    {
+      // 自分自身を呼ぶための束縛 (キャッシュの再生成に使う). service は name と同じにする.
+      // https://opennext.js.org/cloudflare/caching
+      "binding": "WORKER_SELF_REFERENCE",
+      "service": "davixiv"
+    }
+  ],
+  // ページと 'use cache' の結果を置く (incremental cache).
+  "r2_buckets": [
+    {
+      "binding": "NEXT_INC_CACHE_R2_BUCKET",
+      // 先に作る: npx wrangler r2 bucket create davixiv-opennext-cache
+      "bucket_name": "davixiv-opennext-cache"
+    }
+  ],
+  // updateTag / revalidateTag の記録 (tag cache). 表は deploy のときに自動で作られる.
+  "d1_databases": [
+    {
+      "binding": "NEXT_TAG_CACHE_D1",
+      // 先に作る: npx wrangler d1 create davixiv-tag-cache
+      // 出てきた database_id をここに貼る.
+      "database_name": "davixiv-tag-cache",
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID"
+    }
+  ],
+  // 古くなったページの作り直しを順に行う (revalidation queue).
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "NEXT_CACHE_DO_QUEUE",
+        "class_name": "DOQueueHandler"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["DOQueueHandler"]
+    }
+  ]
+}
