@@ -91,16 +91,21 @@ if (!paperId) {
   const { data, error } = await sb.from("papers").insert({ slug, owner: ownerId, ...fields }).select("id").single();
   if (error) fail(`原稿を登録できない: ${error.message}`);
   paperId = data!.id;
-} else {
-  const { error } = await sb.from("papers").update(fields).eq("id", paperId);
-  if (error) fail(`情報を更新できない: ${error.message}`);
 }
 const { data: ver, error: verr } = await sb
   .from("versions")
-  .insert({ paper_id: paperId, n: 0, pdf_path: pdfKey, source_paths: [texKey], pages: stamped.pages, note: opt.note, uploaded_by: ownerId })
+  .insert({ paper_id: paperId, n, pdf_path: pdfKey, source_paths: [texKey], pages: stamped.pages, note: opt.note, uploaded_by: ownerId })
   .select("n")
   .single();
-if (verr) fail(`版を登録できない: ${verr.message}`);
+if (verr) {
+  if (verr.message.includes("version_conflict")) fail(`ほかの版が先に登録された. もう一度実行する (アップロードした ${folder} は使われない)`);
+  fail(`版を登録できない: ${verr.message}`);
+}
+// 既存の原稿の情報は, 版の登録が通ってから書き換える (衝突で拒まれたときに情報だけ上書きしないように).
+if (existing) {
+  const { error } = await sb.from("papers").update(fields).eq("id", paperId);
+  if (error) fail(`v${ver!.n} は登録したが, 情報を更新できない: ${error.message}`);
+}
 
 console.log(`${slug} v${ver!.n} を登録した (${stamped.pages ?? "?"} ページ, 印字${stamped.stamped ? "あり" : "なし"}): /abs/${slug}`);
 const site = process.env.SITE_URL;

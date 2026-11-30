@@ -75,7 +75,8 @@ export async function getPapers(): Promise<Paper[]> {
     .select(PAPER_SELECT)
     .order("updated_at", { ascending: false });
   if (error) throw new Error(`原稿を読めない: ${error.message}`);
-  return (data as Paper[]).map(normalize);
+  // 版のない原稿 (登録の途中や, API を直接呼んで作られたもの) は一覧に出さない.
+  return (data as Paper[]).map(normalize).filter((p) => p.versions.length > 0);
 }
 
 export async function getPaper(slug: string): Promise<Paper | null> {

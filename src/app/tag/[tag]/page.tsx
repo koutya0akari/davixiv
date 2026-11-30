@@ -2,13 +2,14 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { PaperList } from "@/components/PaperEntry";
 import { getPapers } from "@/lib/data";
+import { safeDecode } from "@/lib/env";
 
 export async function generateMetadata({ params }: PageProps<"/tag/[tag]">): Promise<Metadata> {
-  return { title: `タグ: ${decodeURIComponent((await params).tag)}` };
+  return { title: `タグ: ${safeDecode((await params).tag)}` };
 }
 
 async function TagBody({ params }: Pick<PageProps<"/tag/[tag]">, "params">) {
-  const tag = decodeURIComponent((await params).tag);
+  const tag = safeDecode((await params).tag);
   const papers = (await getPapers()).filter((p) => p.tags.includes(tag));
   return (
     <>

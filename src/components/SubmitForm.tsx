@@ -103,9 +103,21 @@ export function SubmitForm(props: Props) {
     try {
       if (pdf) {
         const supabase = getBrowserClient();
+        // ページはキャッシュされているので, 印字する版番号はデータベースの最新から決め直す.
+        let n = nextN;
+        if (existing) {
+          const { data: last } = await supabase
+            .from("versions")
+            .select("n")
+            .eq("paper_id", existing.id)
+            .order("n", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          n = (last?.n ?? 0) + 1;
+        }
         setBusy("PDF に版を印字しています…");
-        const stamped = await stampPdf(new Uint8Array(await pdf.arrayBuffer()), stampText(slug, nextN, category));
-        const folder = `${user.id}/${slug}-v${nextN}-${crypto.randomUUID().slice(0, 8)}`;
+        const stamped = await stampPdf(new Uint8Array(await pdf.arrayBuffer()), stampText(slug, n, category));
+        const folder = `${user.id}/${slug}-v${n}-${crypto.randomUUID().slice(0, 8)}`;
         const pdfPath = `${folder}/${safeName(pdf.name, `${slug}.pdf`)}`;
         setBusy("PDF をアップロードしています…");
         const up = await supabase.storage
@@ -120,7 +132,7 @@ export function SubmitForm(props: Props) {
           if (r.error) throw new Error(`${f.name} をアップロードできない: ${r.error.message}`);
           sourcePaths.push(path);
         }
-        files = { pdfPath, sourcePaths, pages: stamped.pages };
+        files = { n, pdfPath, sourcePaths, pages: stamped.pages };
       }
       setBusy("登録しています…");
       const res = await submitPaper({

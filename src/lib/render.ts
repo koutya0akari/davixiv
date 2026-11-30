@@ -40,9 +40,26 @@ function safeHref(href: string): boolean {
   return /^(https?:|mailto:|\/|#)/i.test(href.trim());
 }
 
+// 数式は Markdown の解釈の前に私用領域の文字で挟んだ番号に置き換え, 解釈の後で KaTeX の HTML に戻す.
+// 利用者が同じ文字を書いても衝突しないよう, 入力からはあらかじめ取り除く.
+const OPEN = "\uE000";
+const CLOSE = "\uE001";
+const PLACEHOLDER = new RegExp(`${OPEN}(\\d+)${CLOSE}`, "g");
+let stash: string[] = [];
+
+/** コードの中の数式は描画せず, 元の文字列に戻す. */
+const restore = (s: string) => s.replace(PLACEHOLDER, (_, i) => stash[Number(i)] ?? "");
+
 const md = new Marked({
   gfm: true,
   renderer: {
+    codespan({ text }: Tokens.Codespan) {
+      return `<code>${escapeHtml(restore(text))}</code>`;
+    },
+    code({ text, lang }: Tokens.Code) {
+      const cls = lang ? ` class="language-${escapeHtml(lang.split(/\s/)[0])}"` : "";
+      return `<pre><code${cls}>${escapeHtml(restore(text))}\n</code></pre>\n`;
+    },
     // 生の HTML は書けないようにする (誰でも投稿できるため).
     html({ text }: Tokens.HTML | Tokens.Tag) {
       return escapeHtml(text);
@@ -60,11 +77,19 @@ const md = new Marked({
 
 /** Markdown + 数式. */
 export function markdownMath(src: string, macros: Macros = {}): string {
-  const stash: string[] = [];
-  const protectedSrc = src.replace(new RegExp(MATH_SPLIT.source, "g"), (m) => {
-    stash.push(m);
-    return `KATEXMATH${stash.length - 1}KATEX`;
+  const local: string[] = [];
+  const protectedSrc = src.replace(/[\uE000\uE001]/g, "").replace(new RegExp(MATH_SPLIT.source, "g"), (m) => {
+    local.push(m);
+    return `${OPEN}${local.length - 1}${CLOSE}`;
   });
-  const html = md.parse(protectedSrc, { async: false }) as string;
-  return html.replace(/KATEXMATH(\d+)KATEX/g, (_, i) => renderMath(stash[Number(i)], macros));
+  stash = local; // md.parse は同期なので, 解釈の間だけ使う.
+  try {
+    const html = md.parse(protectedSrc, { async: false }) as string;
+    return html.replace(PLACEHOLDER, (_, i) => {
+      const m = local[Number(i)];
+      return m === undefined ? "" : renderMath(m, macros);
+    });
+  } finally {
+    stash = [];
+  }
 }
