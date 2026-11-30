@@ -1,0 +1,113 @@
+// 手元の原稿を davixiv に登録する (新規なら v1, 既存なら次の版).
+//
+//   node --env-file=.env.local scripts/upload.ts --owner you@gmail.com --category math.AG \
+//        [--cross math.AT,math.CT] [--slug name] [--tags "a,b"] [--note "変更点"] path/to/main.tex [path/to/main.pdf]
+//
+// .env.local に NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SECRET_KEY (service_role の鍵) が要る.
+// --owner のアカウントは一度サイトにログインしておく.
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
+import { parseArgs } from "node:util";
+import { randomUUID } from "node:crypto";
+import { createClient } from "@supabase/supabase-js";
+import { parseTex, slugFromFilename } from "../src/lib/tex.ts";
+import { stampPdf, stampText } from "../src/lib/stamp.ts";
+
+const { values: opt, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    owner: { type: "string" },
+    category: { type: "string" },
+    cross: { type: "string", default: "" },
+    slug: { type: "string" },
+    tags: { type: "string", default: "" },
+    authors: { type: "string" },
+    note: { type: "string", default: "" },
+  },
+});
+
+const fail = (msg: string): never => {
+  console.error(`error: ${msg}`);
+  process.exit(1);
+};
+const list = (s: string | undefined) => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+const safeName = (name: string) => name.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._]+/, "") || "file";
+
+const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? fail("NEXT_PUBLIC_SUPABASE_URL がない");
+const key = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY ?? fail("SUPABASE_SECRET_KEY がない");
+const [texPath, pdfArg] = positionals;
+if (!texPath) fail("TeX ファイルを指定する");
+if (!opt.owner) fail("--owner (ログインに使った Google のメールアドレス) を指定する");
+const pdfPath = pdfArg ?? texPath.replace(/\.tex$/, ".pdf");
+
+const sb = createClient(url, key, { auth: { persistSession: false } });
+
+// 所有者を探す.
+let ownerId: string | undefined;
+for (let page = 1; !ownerId; page++) {
+  const { data, error } = await sb.auth.admin.listUsers({ page, perPage: 200 });
+  if (error) fail(error.message);
+  ownerId = data.users.find((u) => u.email?.toLowerCase() === opt.owner!.toLowerCase())?.id;
+  if (data.users.length < 200) break;
+}
+if (!ownerId) fail(`${opt.owner} のアカウントがない (一度サイトにログインする)`);
+
+const texSource = readFileSync(texPath, "utf8");
+const info = parseTex(texSource);
+const slug = opt.slug ?? slugFromFilename(basename(texPath));
+
+const { data: existing } = await sb.from("papers").select("id, owner, category, versions(n)").eq("slug", slug).maybeSingle();
+if (existing && existing.owner !== ownerId) fail(`${slug} は別の人の原稿である`);
+const category = opt.category ?? existing?.category ?? fail("--category を指定する");
+const n = existing ? Math.max(0, ...existing.versions.map((v: { n: number }) => v.n)) + 1 : 1;
+
+const stamped = await stampPdf(new Uint8Array(readFileSync(pdfPath)), stampText(slug, n, category));
+const folder = `${ownerId}/${slug}-v${n}-${randomUUID().slice(0, 8)}`;
+const pdfKey = `${folder}/${safeName(basename(pdfPath))}`;
+const texKey = `${folder}/${safeName(basename(texPath))}`;
+for (const [k, body, type] of [
+  [pdfKey, stamped.bytes, "application/pdf"],
+  [texKey, readFileSync(texPath), "text/plain;charset=utf-8"],
+] as const) {
+  const { error } = await sb.storage.from("papers").upload(k, body, { contentType: type });
+  if (error) fail(`${k} をアップロードできない: ${error.message}`);
+}
+
+const { data: prof } = await sb.from("profiles").select("display_name").eq("id", ownerId).single();
+const fields = {
+  category,
+  cross_lists: list(opt.cross).filter((c) => c !== category),
+  title: info.title ?? slug,
+  subtitle: info.subtitle,
+  authors: opt.authors ? list(opt.authors) : [prof?.display_name ?? opt.owner],
+  abstract: info.abstract ?? "",
+  tags: list(opt.tags),
+  sections: info.sections,
+  macros: info.macros,
+};
+
+let paperId = existing?.id as string | undefined;
+if (!paperId) {
+  const { data, error } = await sb.from("papers").insert({ slug, owner: ownerId, ...fields }).select("id").single();
+  if (error) fail(`原稿を登録できない: ${error.message}`);
+  paperId = data!.id;
+} else {
+  const { error } = await sb.from("papers").update(fields).eq("id", paperId);
+  if (error) fail(`情報を更新できない: ${error.message}`);
+}
+const { data: ver, error: verr } = await sb
+  .from("versions")
+  .insert({ paper_id: paperId, n: 0, pdf_path: pdfKey, source_paths: [texKey], pages: stamped.pages, note: opt.note, uploaded_by: ownerId })
+  .select("n")
+  .single();
+if (verr) fail(`版を登録できない: ${verr.message}`);
+
+console.log(`${slug} v${ver!.n} を登録した (${stamped.pages ?? "?"} ページ, 印字${stamped.stamped ? "あり" : "なし"}): /abs/${slug}`);
+const site = process.env.SITE_URL;
+const secret = process.env.REVALIDATE_SECRET;
+if (site && secret) {
+  const r = await fetch(new URL("/api/revalidate", site), { method: "POST", headers: { authorization: `Bearer ${secret}` } });
+  console.log(r.ok ? `${site} のキャッシュを更新した` : `キャッシュを更新できない (${r.status})`);
+} else {
+  console.log("SITE_URL と REVALIDATE_SECRET がないので, サイトの表示は最大 1 時間遅れる.");
+}

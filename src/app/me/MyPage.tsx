@@ -1,0 +1,87 @@
+"use client";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { updateDisplayName } from "@/app/actions";
+import { supabaseConfigured } from "@/lib/env";
+import { getBrowserClient } from "@/lib/supabase/browser";
+
+type Row = { slug: string; title: string; category: string; updated_at: string; versions: { n: number }[] };
+
+export function MyPage() {
+  const [uid, setUid] = useState<string | null | undefined>(supabaseConfigured ? undefined : null);
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [rows, setRows] = useState<Row[]>([]);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!supabaseConfigured) return;
+    const supabase = getBrowserClient();
+    supabase.auth.getUser().then(async ({ data }) => {
+      const u = data.user;
+      setUid(u?.id ?? null);
+      if (!u) return;
+      setEmail(u.email ?? "");
+      const [{ data: prof }, { data: papers }] = await Promise.all([
+        supabase.from("profiles").select("display_name").eq("id", u.id).maybeSingle(),
+        supabase.from("papers").select("slug, title, category, updated_at, versions(n)").eq("owner", u.id).order("updated_at", { ascending: false }),
+      ]);
+      setName(prof?.display_name ?? "");
+      setRows((papers as Row[]) ?? []);
+    });
+  }, []);
+
+  if (uid === undefined) return <p className="muted">読み込み中…</p>;
+  if (uid === null)
+    return (
+      <p>
+        <Link href="/login?next=/me">ログイン</Link> すると, 自分の原稿の一覧と改訂の入口がここに出る.
+      </p>
+    );
+
+  return (
+    <>
+      <h2>表示名</h2>
+      <form
+        className="form"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const r = await updateDisplayName(name);
+          setMsg(r.ok ? "更新した." : (r.error ?? "失敗した."));
+        }}
+      >
+        <div className="field">
+          <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
+          <div className="hint">投稿履歴に出る名前. ログイン中のアカウント: {email} (公開されない)</div>
+        </div>
+        <button className="button secondary" type="submit">
+          保存
+        </button>{" "}
+        {msg && <span className="ok">{msg}</span>}
+      </form>
+
+      <h2>自分の原稿</h2>
+      <p>
+        <Link className="button" href="/submit">
+          新しく投稿する
+        </Link>
+      </p>
+      {rows.length === 0 ? (
+        <p className="empty">まだ原稿はない.</p>
+      ) : (
+        <ul className="mine">
+          {rows.map((r) => (
+            <li key={r.slug}>
+              <span className="id">{r.slug}</span>
+              <Link href={`/abs/${r.slug}`}>{r.title}</Link>
+              <span className="muted">
+                {r.category} · v{Math.max(0, ...r.versions.map((v) => v.n))}
+              </span>
+              <Link href={`/abs/${r.slug}/revise`}>改訂</Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
