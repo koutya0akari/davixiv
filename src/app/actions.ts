@@ -101,8 +101,6 @@ export async function submitPaper(input: SubmitInput): Promise<SubmitResult> {
     const { data: paper } = await supabase.from("papers").select("id, owner").eq("slug", slug).maybeSingle();
     if (!paper) return { ok: false, error: `原稿 ${slug} がない.` };
     if (paper.owner !== user.id) return { ok: false, error: "この原稿を改訂できるのは投稿者だけである." };
-    const { error } = await supabase.from("papers").update(fields).eq("id", paper.id);
-    if (error) return { ok: false, error: `情報を更新できない: ${error.message}` };
     paperId = paper.id;
   }
 
@@ -128,6 +126,18 @@ export async function submitPaper(input: SubmitInput): Promise<SubmitResult> {
       return { ok: false, error: `版を登録できない: ${error.message}` };
     }
     n = data.n;
+  }
+
+  // 改訂では, 版の登録が通ってから情報を書き換える (版番号の衝突で拒まれた送信が情報だけ上書きしないように).
+  if (input.mode === "revise") {
+    const { error } = await supabase.from("papers").update(fields).eq("id", paperId);
+    if (error) {
+      updateTag("papers");
+      return {
+        ok: false,
+        error: n === null ? `情報を更新できない: ${error.message}` : `v${n} は登録したが, 情報を更新できない: ${error.message}`,
+      };
+    }
   }
 
   updateTag("papers");
