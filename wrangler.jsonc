@@ -35,7 +35,7 @@
       // 先に作る: npx wrangler d1 create davixiv-tag-cache
       // 出てきた database_id をここに貼る.
       "database_name": "davixiv-tag-cache",
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID"
+      "database_id": "ff132f01-e5cf-46c8-9054-ae5a45aa25b1"
     }
   ],
   // 古くなったページの作り直しを順に行う (revalidation queue).
