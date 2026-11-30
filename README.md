@@ -1,6 +1,6 @@
 # davixiv
 
-数学の原稿 (PDF と TeX) を置いて読むためのサイト. Next.js (Vercel) + Supabase.
+数学の原稿 (PDF と TeX) を置いて読むためのサイト. Next.js (Cloudflare Workers) + Supabase.
 
 - 閲覧はログイン不要. 投稿は Google でログインした人なら誰でもできる.
 - 原稿ごとに概要のページ `/abs/<スラッグ>` と PDF の URL `/pdf/<スラッグ>` (最新版), `/pdf/<スラッグ>/v2` (版を指定) がある.
@@ -13,7 +13,8 @@
 | 場所 | 役割 |
 |---|---|
 | `supabase/schema.sql` | 表 (categories, profiles, papers, versions), 権限 (RLS), Storage のバケット, 分野の初期データ |
-| `src/lib/data.ts` | 公開データの読み取り (`use cache`, タグ `papers`) |
+| `src/lib/data.ts` | 公開データの読み取り (`unstable_cache`, タグ `papers`) |
+| `wrangler.jsonc`, `open-next.config.ts` | Cloudflare Workers の設定 (OpenNext) |
 | `src/app/actions.ts` | 投稿・改訂の登録 (サーバーアクション. ログインと所有者を確かめる) |
 | `src/components/SubmitForm.tsx` | 投稿フォーム. PDF と TeX はブラウザから Supabase Storage へ直接送る |
 | `src/lib/tex.ts` | TeX からの情報の読み取り |
@@ -36,7 +37,7 @@
    - 承認済みのリダイレクト URI: `https://<プロジェクト>.supabase.co/auth/v1/callback`
 2. Supabase の Authentication > Sign In / Providers > Google を有効にし, クライアント ID とシークレットを貼る.
 3. Supabase の Authentication > URL Configuration で
-   - Site URL: 本番の URL (例 `https://davixiv.vercel.app`)
+   - Site URL: 本番の URL (例 `https://davixiv.<アカウント>.workers.dev`)
    - Redirect URLs: `http://localhost:3000/auth/callback`, `https://<本番のドメイン>/auth/callback`
 
 ### 3. 手元で動かす
@@ -46,11 +47,52 @@ npm install
 npm run dev        # http://localhost:3000
 ```
 
-### 4. Vercel に置く
+### 4. Cloudflare Workers に置く
 
-1. このリポジトリを GitHub に push し, Vercel で Import する.
-2. Environment Variables に `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `REVALIDATE_SECRET` を入れる.
-3. 以後は main に push するたびに Vercel が更新する (原稿の追加にデプロイは要らない).
+[OpenNext](https://opennext.js.org/cloudflare) で Next.js を Workers 用に変換して置く. Worker 名は `davixiv` (`wrangler.jsonc` の `name`).
+
+#### 4-1. キャッシュ用の資源を一度だけ作る
+
+```sh
+npx wrangler login
+npx wrangler r2 bucket create davixiv-opennext-cache   # ページとデータのキャッシュ (R2 を有効にしておく)
+npx wrangler d1 create davixiv-tag-cache               # updateTag の記録
+```
+
+`d1 create` が出す `database_id` を `wrangler.jsonc` の `REPLACE_WITH_D1_DATABASE_ID` に貼って commit する. D1 の表は deploy のときに自動で作られる. Durable Object (`DOQueueHandler`) は deploy で自動で作られる.
+
+#### 4-2. 秘密と変数
+
+- 実行時の秘密: `npx wrangler secret put REVALIDATE_SECRET` (ダッシュボードの Settings > Variables and Secrets でもよい).
+- ビルド時の変数: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. ビルドのときにページへ埋め込まれ, ビルド中に Supabase から一覧を読むので, ビルドする場所に必要.
+  - 手元から deploy する場合は `.env.local` に書いておく.
+  - GitHub から自動で deploy する場合 (Workers Builds) は, ダッシュボードの Settings > Build > Variables and secrets に入れる.
+
+#### 4-3. deploy
+
+手元から:
+
+```sh
+npm run preview    # 手元の workerd で本番と同じ形を試す (http://localhost:8787)
+npm run deploy     # ビルドして Cloudflare に置く
+```
+
+GitHub から自動で (Workers Builds): ダッシュボードの Worker `davixiv` > Settings > Build でこのリポジトリをつなぎ,
+
+- Build command: `npx opennextjs-cloudflare build`
+- Deploy command: `npx opennextjs-cloudflare deploy`
+
+にする. 以後は main に push するたびに更新される (原稿の追加にデプロイは要らない).
+
+#### 4-4. deploy の後
+
+- Supabase の Authentication > URL Configuration の Site URL と Redirect URLs に Workers の URL (`https://davixiv.<アカウント>.workers.dev/auth/callback` など) を足す.
+- `scripts/upload.ts` を使うなら `.env.local` の `SITE_URL` を Workers の URL にする.
+
+#### Workers で気をつけること
+
+- `cacheComponents` (`'use cache'`) は使っていない. OpenNext の Workers 版ではまだ正式に動かず, 手元の workerd でも `updateTag` の直後にトップと一覧が 500 になった ([opennextjs-cloudflare#1318](https://github.com/opennextjs/opennextjs-cloudflare/pull/1318), [#1464](https://github.com/opennextjs/opennextjs-cloudflare/issues/1464)). 正式に対応したら戻せる.
+- `src/proxy.ts` (Node.js の proxy) は OpenNext では「試験的」扱い. ビルドと手元の確認では動いた.
 
 ## 手元の原稿をコマンドで登録する
 

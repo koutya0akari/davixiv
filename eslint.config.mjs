@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Cloudflare (OpenNext / wrangler) の生成物:
+    ".open-next/**",
+    ".wrangler/**",
   ]),
 ]);
 
