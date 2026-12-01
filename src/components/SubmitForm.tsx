@@ -128,7 +128,10 @@ export function SubmitForm(props: Props) {
         for (const f of [tex, ...extra].filter(Boolean) as File[]) {
           setBusy(`${f.name} をアップロードしています…`);
           const path = `${folder}/${safeName(f.name, "source.tex")}`;
-          const r = await supabase.storage.from(BUCKET).upload(path, f, { contentType: "text/plain;charset=utf-8" });
+          // File をそのまま渡すと contentType の指定は無視され, ブラウザが付けた型 (.tex は空 → octet-stream) で送られる.
+          // バケットが許す text/plain の Blob に包み直す.
+          const body = new Blob([await f.arrayBuffer()], { type: "text/plain;charset=utf-8" });
+          const r = await supabase.storage.from(BUCKET).upload(path, body, { contentType: "text/plain;charset=utf-8" });
           if (r.error) throw new Error(`${f.name} をアップロードできない: ${r.error.message}`);
           sourcePaths.push(path);
         }
