@@ -52,7 +52,7 @@ export function MyPage() {
       >
         <div className="field">
           <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
-          <div className="hint">投稿履歴に出る名前. ログイン中のアカウント: {email} (公開されない)</div>
+          <div className="hint">投稿履歴に出る名前. 変えると, 自分の原稿の著者欄にある古い名前も置き換わる. ログイン中のアカウント: {email} (公開されない)</div>
         </div>
         <button className="button secondary" type="submit">
           保存

@@ -152,8 +152,22 @@ export async function updateDisplayName(name: string): Promise<{ ok: boolean; er
   if (!user) return { ok: false, error: "ログインしていない." };
   const display_name = name.trim();
   if (!display_name || display_name.length > 100) return { ok: false, error: "表示名は 1〜100 文字にする." };
+  const { data: before } = await supabase.from("profiles").select("display_name").eq("id", user.id).single();
   const { error } = await supabase.from("profiles").update({ display_name }).eq("id", user.id);
   if (error) return { ok: false, error: error.message };
+
+  // 著者欄は投稿時の表示名を文字列で持つので, 自分の原稿にある古い名前を新しい名前に置き換える.
+  const old = before?.display_name;
+  let failed = 0;
+  if (old && old !== display_name) {
+    const { data: papers } = await supabase.from("papers").select("id, authors").eq("owner", user.id).contains("authors", [old]);
+    for (const p of papers ?? []) {
+      const authors = [...new Set((p.authors as string[]).map((a) => (a === old ? display_name : a)))];
+      const { error: e } = await supabase.from("papers").update({ authors }).eq("id", p.id);
+      if (e) failed++;
+    }
+  }
   updateTag("papers");
+  if (failed) return { ok: false, error: `表示名は変えたが, ${failed} 本の原稿の著者欄を書き換えられなかった.` };
   return { ok: true };
 }
