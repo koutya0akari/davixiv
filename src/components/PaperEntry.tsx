@@ -37,6 +37,13 @@ export function PaperEntry({ paper: p, crossList = false }: { paper: Paper; cros
             {v.pages ? ` · ${v.pages} ページ` : ""}
           </>
         )}
+        {p.like_count > 0 && <> · ♡ {p.like_count}</>}
+        {p.comment_count > 0 && (
+          <>
+            {" "}
+            · <Link href={`/abs/${p.slug}#discussion`}>議論 {p.comment_count}</Link>
+          </>
+        )}
       </div>
       <div className="entry-cats">
         {[p.category, ...p.cross_lists].map((c) => (

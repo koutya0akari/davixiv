@@ -43,16 +43,43 @@ export type Paper = {
   macros: Record<string, string>;
   created_at: string;
   updated_at: string;
+  like_count: number;
+  comment_count: number;
   owner_profile: { display_name: string } | null;
   versions: Version[];
+  /** getPaper だけが読む. */
+  comments?: Comment[];
+};
+
+export type Comment = {
+  id: string;
+  parent_id: string | null;
+  author: string;
+  kind: "comment" | "suggestion";
+  version: number | null;
+  location: string | null;
+  body: string;
+  resolved: boolean;
+  deleted: boolean;
+  like_count: number;
+  created_at: string;
+  updated_at: string;
+  author_profile: { display_name: string } | null;
 };
 
 const PAPER_SELECT = `*,
   owner_profile:profiles!papers_owner_fkey(display_name),
   versions(n, pdf_path, source_paths, pages, note, created_at, uploader:profiles!versions_uploaded_by_fkey(display_name))`;
 
+const COMMENT_SELECT = `comments(id, parent_id, author, kind, version, location, body, resolved, deleted, like_count,
+  created_at, updated_at, author_profile:profiles!comments_author_fkey(display_name))`;
+
 function normalize(p: Paper): Paper {
-  return { ...p, versions: [...(p.versions ?? [])].sort((a, b) => a.n - b.n) };
+  return {
+    ...p,
+    versions: [...(p.versions ?? [])].sort((a, b) => a.n - b.n),
+    comments: p.comments && [...p.comments].sort((a, b) => a.created_at.localeCompare(b.created_at)),
+  };
 }
 
 const DAY = 60 * 60 * 24;
@@ -91,7 +118,7 @@ async function loadPaper(slug: string): Promise<Paper | null> {
   if (!supabaseConfigured) return null;
   const { data, error } = await createPublicClient()
     .from("papers")
-    .select(PAPER_SELECT)
+    .select(`${PAPER_SELECT}, ${COMMENT_SELECT}`)
     .eq("slug", slug)
     .maybeSingle();
   if (error) throw new Error(`原稿を読めない: ${error.message}`);

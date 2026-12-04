@@ -2,10 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { Discussion, type CommentView } from "@/components/Discussion";
 import { MathMarkdown, MathText } from "@/components/Math";
 import { OwnerActions } from "@/components/OwnerActions";
+import { PaperLike } from "@/components/PaperLike";
 import { fmtDate, getCategories, getPaper, latest } from "@/lib/data";
 import { publicFileUrl } from "@/lib/env";
+import { markdownMath } from "@/lib/render";
 
 export async function generateMetadata({ params }: PageProps<"/abs/[slug]">): Promise<Metadata> {
   const p = await getPaper((await params).slug);
@@ -18,6 +21,22 @@ async function AbsBody({ params }: Pick<PageProps<"/abs/[slug]">, "params">) {
   if (!p) notFound();
   const v = latest(p);
   const cat = cats.find((c) => c.code === p.category);
+  const comments: CommentView[] = (p.comments ?? []).map((c) => ({
+    id: c.id,
+    parentId: c.parent_id,
+    authorId: c.author,
+    authorName: c.author_profile?.display_name ?? "?",
+    kind: c.kind,
+    version: c.version,
+    location: c.location,
+    body: c.deleted ? "" : c.body,
+    html: c.deleted ? "" : markdownMath(c.body, p.macros),
+    resolved: c.resolved,
+    deleted: c.deleted,
+    likeCount: c.like_count,
+    created: fmtDate(c.created_at, true),
+    edited: new Date(c.updated_at).getTime() - new Date(c.created_at).getTime() > 1000,
+  }));
   return (
     <>
       <nav className="crumbs">
@@ -86,6 +105,12 @@ async function AbsBody({ params }: Pick<PageProps<"/abs/[slug]">, "params">) {
               PDF を開く (v{v.n})
             </a>
           )}
+          <div className="side-row">
+            <PaperLike paperId={p.id} slug={p.slug} count={p.like_count} />
+            <a href="#discussion" className="muted">
+              議論 {p.comment_count}
+            </a>
+          </div>
           <OwnerActions owner={p.owner} slug={p.slug} />
           <h3>投稿履歴</h3>
           <ol className="history">
@@ -126,6 +151,14 @@ async function AbsBody({ params }: Pick<PageProps<"/abs/[slug]">, "params">) {
           </ul>
         </aside>
       </div>
+      <Discussion
+        paperId={p.id}
+        slug={p.slug}
+        ownerId={p.owner}
+        versions={p.versions.map((x) => x.n)}
+        macros={p.macros}
+        comments={comments}
+      />
     </>
   );
 }

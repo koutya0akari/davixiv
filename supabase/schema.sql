@@ -81,6 +81,9 @@ language plpgsql set search_path = '' as $$
 begin
   new.created_at := now();
   new.updated_at := now();
+  -- いいねとコメントの件数はトリガーだけが数える (下の「議論」の節).
+  new.like_count := 0;
+  new.comment_count := 0;
   return new;
 end $$;
 
@@ -232,6 +235,214 @@ create policy "papers bucket: upload own folder" on storage.objects for insert
     and (storage.foldername(name))[1] = auth.uid()::text
     and public.papers_storage_used() < public.papers_storage_quota()
   );
+
+-- ================================================================ 議論 (コメントと改善提案) といいね
+-- コメントは原稿ごとのスレッドに付く. 返信は 1 段だけ (返信への返信は元のスレッドに付ける).
+-- kind = 'suggestion' は改善提案で, 原稿の投稿者か書いた人が「対応済み」(resolved) にできる.
+-- 削除は中身を消して印だけを残す (返信のつながりを保つため).
+alter table public.papers add column if not exists like_count    int not null default 0;
+alter table public.papers add column if not exists comment_count int not null default 0;
+
+create table if not exists public.comments (
+  id         uuid primary key default gen_random_uuid(),
+  paper_id   uuid not null references public.papers on delete cascade,
+  parent_id  uuid references public.comments on delete cascade,
+  author     uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  kind       text not null default 'comment' check (kind in ('comment', 'suggestion')),
+  version    int check (version is null or version >= 1),
+  location   text check (location is null or length(location) <= 200),
+  body       text not null default '' check (length(body) <= 10000),
+  resolved   boolean not null default false,
+  deleted    boolean not null default false,
+  like_count int not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint comments_body_present check (deleted or length(btrim(body)) > 0)
+);
+create index if not exists comments_paper_idx on public.comments (paper_id, created_at);
+create index if not exists comments_author_idx on public.comments (author, created_at desc);
+
+create table if not exists public.paper_likes (
+  paper_id   uuid not null references public.papers on delete cascade,
+  user_id    uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (paper_id, user_id)
+);
+
+create table if not exists public.comment_likes (
+  comment_id uuid not null references public.comments on delete cascade,
+  user_id    uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (comment_id, user_id)
+);
+
+-- 新しいコメント: 日時・状態はデータベースが決め, 返信先を確かめ, 連投を止める.
+create or replace function public.before_comment_insert() returns trigger
+language plpgsql set search_path = '' as $$
+declare
+  parent_paper  uuid;
+  parent_parent uuid;
+begin
+  new.created_at := now();
+  new.updated_at := now();
+  new.resolved := false;
+  new.deleted := false;
+  new.like_count := 0;
+  if new.parent_id is not null then
+    select paper_id, parent_id into parent_paper, parent_parent from public.comments where id = new.parent_id;
+    if parent_paper is null or parent_paper <> new.paper_id then
+      raise exception 'comment_parent: 返信先が同じ原稿のコメントでない';
+    end if;
+    if parent_parent is not null then
+      new.parent_id := parent_parent;
+    end if;
+    new.kind := 'comment';
+    new.location := null;
+  end if;
+  if new.version is not null
+     and not exists (select 1 from public.versions where paper_id = new.paper_id and n = new.version) then
+    new.version := null;
+  end if;
+  if (select count(*) from public.comments
+      where author = new.author and created_at > now() - interval '10 minutes') >= 20 then
+    raise exception 'comment_rate: コメントは 10 分に 20 件までである';
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists before_comment_insert on public.comments;
+create trigger before_comment_insert before insert on public.comments
+  for each row execute function public.before_comment_insert();
+
+-- コメントの書き換え: 本文は書いた人だけ, 対応済みは書いた人か原稿の投稿者, 削除も同じ.
+create or replace function public.before_comment_update() returns trigger
+language plpgsql set search_path = '' as $$
+declare
+  me          uuid := auth.uid();
+  paper_owner uuid;
+begin
+  if me is null then
+    return new; -- service_role (管理用) はそのまま通す
+  end if;
+  select owner into paper_owner from public.papers where id = old.paper_id;
+  if new.body is distinct from old.body and not new.deleted then
+    if me <> old.author then
+      raise exception 'comment_forbidden: 本文を直せるのは書いた人だけである';
+    end if;
+    if old.deleted then
+      raise exception 'comment_forbidden: 削除したコメントは直せない';
+    end if;
+    new.updated_at := now();
+  end if;
+  if new.resolved is distinct from old.resolved and me <> old.author and me <> paper_owner then
+    raise exception 'comment_forbidden: 対応済みにできるのは書いた人か原稿の投稿者だけである';
+  end if;
+  if new.deleted is distinct from old.deleted then
+    if not new.deleted then
+      raise exception 'comment_forbidden: 削除したコメントは戻せない';
+    end if;
+    if me <> old.author and me <> paper_owner then
+      raise exception 'comment_forbidden: 削除できるのは書いた人か原稿の投稿者だけである';
+    end if;
+    new.body := '';
+    new.location := null;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists before_comment_update on public.comments;
+create trigger before_comment_update before update on public.comments
+  for each row execute function public.before_comment_update();
+
+-- 件数 (いいね, コメント) はトリガーで数える. 誰がいいねしたかは本人にしか見えない.
+create or replace function public.count_comment() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'INSERT' then
+    update public.papers set comment_count = comment_count + 1 where id = new.paper_id;
+  elsif new.deleted and not old.deleted then
+    update public.papers set comment_count = greatest(comment_count - 1, 0) where id = new.paper_id;
+  end if;
+  return null;
+end $$;
+
+drop trigger if exists after_comment_change on public.comments;
+create trigger after_comment_change after insert or update of deleted on public.comments
+  for each row execute function public.count_comment();
+
+create or replace function public.count_paper_like() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'INSERT' then
+    update public.papers set like_count = like_count + 1 where id = new.paper_id;
+  else
+    update public.papers set like_count = greatest(like_count - 1, 0) where id = old.paper_id;
+  end if;
+  return null;
+end $$;
+
+drop trigger if exists after_paper_like on public.paper_likes;
+create trigger after_paper_like after insert or delete on public.paper_likes
+  for each row execute function public.count_paper_like();
+
+create or replace function public.count_comment_like() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'INSERT' then
+    update public.comments set like_count = like_count + 1 where id = new.comment_id;
+  else
+    update public.comments set like_count = greatest(like_count - 1, 0) where id = old.comment_id;
+  end if;
+  return null;
+end $$;
+
+drop trigger if exists after_comment_like on public.comment_likes;
+create trigger after_comment_like after insert or delete on public.comment_likes
+  for each row execute function public.count_comment_like();
+
+-- 件数を数え直す (このファイルを実行し直したときにずれを直す).
+update public.papers p set
+  like_count = (select count(*) from public.paper_likes l where l.paper_id = p.id),
+  comment_count = (select count(*) from public.comments c where c.paper_id = p.id and not c.deleted);
+update public.comments c set
+  like_count = (select count(*) from public.comment_likes l where l.comment_id = c.id);
+
+-- 書き換えてよい列.
+revoke update on public.comments      from anon, authenticated;
+revoke update on public.paper_likes   from anon, authenticated;
+revoke update on public.comment_likes from anon, authenticated;
+grant update (body, resolved, deleted) on public.comments to authenticated;
+
+alter table public.comments      enable row level security;
+alter table public.paper_likes   enable row level security;
+alter table public.comment_likes enable row level security;
+
+drop policy if exists "comments: read" on public.comments;
+create policy "comments: read" on public.comments for select using (true);
+drop policy if exists "comments: insert own" on public.comments;
+create policy "comments: insert own" on public.comments for insert
+  to authenticated with check (
+    author = auth.uid() and exists (select 1 from public.papers p where p.id = paper_id)
+  );
+drop policy if exists "comments: update own or on own paper" on public.comments;
+create policy "comments: update own or on own paper" on public.comments for update
+  to authenticated
+  using (author = auth.uid() or exists (select 1 from public.papers p where p.id = paper_id and p.owner = auth.uid()))
+  with check (author = auth.uid() or exists (select 1 from public.papers p where p.id = paper_id and p.owner = auth.uid()));
+
+drop policy if exists "paper_likes: read own" on public.paper_likes;
+create policy "paper_likes: read own" on public.paper_likes for select to authenticated using (user_id = auth.uid());
+drop policy if exists "paper_likes: insert own" on public.paper_likes;
+create policy "paper_likes: insert own" on public.paper_likes for insert to authenticated with check (user_id = auth.uid());
+drop policy if exists "paper_likes: delete own" on public.paper_likes;
+create policy "paper_likes: delete own" on public.paper_likes for delete to authenticated using (user_id = auth.uid());
+
+drop policy if exists "comment_likes: read own" on public.comment_likes;
+create policy "comment_likes: read own" on public.comment_likes for select to authenticated using (user_id = auth.uid());
+drop policy if exists "comment_likes: insert own" on public.comment_likes;
+create policy "comment_likes: insert own" on public.comment_likes for insert to authenticated with check (user_id = auth.uid());
+drop policy if exists "comment_likes: delete own" on public.comment_likes;
+create policy "comment_likes: delete own" on public.comment_likes for delete to authenticated using (user_id = auth.uid());
 
 -- ================================================================ 分野の初期データ (arXiv の math + math-ph)
 insert into public.categories (code, grp, grp_order, sort, name, ja, description) values
