@@ -125,6 +125,16 @@ test("[ ] の中の #let は, その中だけで有効", () => {
   assert.equal(parseTypst('#let a = "["\n#let cF = $cal(F)$\n#abstract[$cF$]').abstract, "$\\mathcal{F}$");
 });
 
+test("後で定義し直した名前は, 前の概要に影響しない", () => {
+  const p = parseTypst("#let cF = $cal(F)$\n#abstract[$cF$]\n= $cF$\n#let cF = $bb(F)$\n= $cF$");
+  assert.equal(p.abstract, "$\\mathcal{F}$");
+  assert.deepEqual(p.sections, ["$\\mathcal{F}$", "$\\mathbb{F}$"]);
+});
+
+test("文字列の中の title: を引数と間違えない", () => {
+  assert.equal(parseTypst('#let note = "article(title: [Fake])"\n#set document(title: "Real")').title, "Real");
+});
+
 test("保存する名前は拡張子を保ち, 重ならない", () => {
   const taken = new Set<string>();
   const names = ["原稿.pdf", "原稿.tex", "文献.bib", "定義.tex", "my paper.v2.typ", "../a.sty"];

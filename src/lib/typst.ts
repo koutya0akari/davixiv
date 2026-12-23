@@ -55,6 +55,9 @@ function maskRaw(s: string): string {
   return s.replace(/(`{3,})[\s\S]*?\1|`[^`\n]*`/g, (m) => m.replace(/[^\n]/g, " "));
 }
 
+/** 文字列の中身も空白にする (文字列の中の title: などを引数と間違えないように). */
+const maskStrings = (s: string) => s.replace(/"(?:\\.|[^"\\\n])*"/g, (m) => `"${" ".repeat(m.length - 2)}"`);
+
 type Doc = {
   src: string;
   scope: TypstScope;
@@ -338,8 +341,11 @@ function enclosingCall(s: string, i: number): { name: string; at: number } | nul
   return null;
 }
 
+/** 位置ごとの, その時点で有効な定義. */
+type DocAt = (at: number) => Doc;
+
 /** 体裁の関数の引数 (#show: article.with(title: [...]) など) から key の値を探す. */
-function templateArg(masked: string, key: string, accept: RegExp, mode: Mode, doc: Doc): string | null {
+function templateArg(masked: string, key: string, accept: RegExp, mode: Mode, docAt: DocAt): string | null {
   const re = new RegExp(`(?<=[(,]\\s*)${key}\\s*:\\s*`, "g");
   for (const m of masked.matchAll(re)) {
     const call = enclosingCall(masked, m.index!);
@@ -347,6 +353,7 @@ function templateArg(masked: string, key: string, accept: RegExp, mode: Mode, do
     const line = masked.slice(masked.lastIndexOf("\n", call.at) + 1, call.at);
     if (!accept.test(call.name) && !/^\s*#show\s*:/.test(line)) continue;
     const from = m.index! + m[0].length;
+    const doc = docAt(from);
     const v = doc.src[from];
     const id = /[\p{L}_][\p{L}\p{N}_-]*/uy;
     id.lastIndex = from;
@@ -388,9 +395,10 @@ function outerLets(s: string): number[] {
 }
 
 /** #let の定義を集める. */
-function readLets(masked: string, doc: Doc, mathNames: Map<string, TypstDef>) {
+function readLets(masked: string, doc: Doc, mathNames: Map<string, TypstDef>, before = Infinity) {
   const re = /#let\s+([\p{L}_][\p{L}\p{M}\p{N}_-]*)(\()?/uy;
   for (const at of outerLets(masked)) {
+    if (at >= before) break;
     re.lastIndex = at;
     const m = re.exec(masked);
     if (!m) continue;
@@ -487,26 +495,37 @@ export function parseTypst(source: string, others: string[] = []): TypstInfo {
   const doc: Doc = { src, scope, contents: new Map(), labels: new Set(), secLabels: new Map() };
   const mathNames = new Map<string, TypstDef>();
   for (const other of others.map(clean)) readLets(maskRaw(other), { ...doc, src: other, contents: new Map() }, mathNames);
+  const imported = new Map(scope.defs);
   readLets(masked, doc, mathNames);
+  // 同じ名前を定義し直している原稿では, 使う位置より前の定義だけを見る.
+  const names = outerLets(masked).map((at) => /^#let\s+([^\s(=]+)/.exec(masked.slice(at, at + 200))?.[1]);
+  const redefined = new Set(names).size < names.length;
+  const docAt: DocAt = (at) => {
+    if (!redefined) return doc;
+    const d = { ...doc, contents: new Map<string, string>(), scope: { ...scope, defs: new Map(imported) } };
+    readLets(masked, d, new Map(), at);
+    return d;
+  };
 
   for (const m of masked.matchAll(/<([\p{L}\p{N}_:.-]+)>/gu)) doc.labels.add(m[1]);
 
   const info: TypstInfo = { title: null, subtitle: null, abstract: null, sections: [], macros: defsToMacros(mathNames), unsupported: [] };
   let headings = readHeadings(masked, src);
 
+  const searchable = maskStrings(masked);
   // タイトル: 体裁の関数の引数, #set document, #title[...], #let title の順に探す.
   const TEMPLATE = /\.with$|title|article|paper|conf|template|project|report|manuscript|preprint|ams|thesis/i;
-  let title = templateArg(masked, "title", TEMPLATE, "plain", doc) ?? templateArg(masked, "title", /^document$/, "plain", doc);
+  let title = templateArg(searchable, "title", TEMPLATE, "plain", docAt) ?? templateArg(searchable, "title", /^document$/, "plain", docAt);
   if (!title) {
-    const m = /#title(?=[([])/.exec(masked);
-    if (m) title = codeText(src, m.index, "plain", doc, 0).text;
+    const m = /#title(?=[([])/.exec(searchable);
+    if (m) title = codeText(src, m.index, "plain", docAt(m.index), 0).text;
   }
   if (!title?.trim() && doc.contents.has("title")) title = expression("title", "plain", doc);
   if (!title?.trim()) {
     // 冒頭の = が一つだけで, 節が == から始まる書き方.
     const top = headings.filter((h) => h.level === 1);
     if (top.length === 1 && headings[0] === top[0] && headings.filter((h) => h.level === 2).length >= 2) {
-      title = convert(top[0].body, "plain", doc);
+      title = convert(top[0].body, "plain", docAt(top[0].start));
       headings = headings.slice(1).map((h) => ({ ...h, level: h.level - 1 }));
     }
   }
@@ -516,7 +535,7 @@ export function parseTypst(source: string, others: string[] = []): TypstInfo {
     info.title = lines[0];
     info.subtitle = lines.slice(1).join(" ") || null;
   }
-  const subtitle = templateArg(masked, "subtitle", TEMPLATE, "plain", doc) ?? (doc.contents.has("subtitle") ? expression("subtitle", "plain", doc) : null);
+  const subtitle = templateArg(searchable, "subtitle", TEMPLATE, "plain", docAt) ?? (doc.contents.has("subtitle") ? expression("subtitle", "plain", doc) : null);
   if (subtitle?.trim()) info.subtitle = oneLine(subtitle);
 
   let num = 0;
@@ -526,24 +545,24 @@ export function parseTypst(source: string, others: string[] = []): TypstInfo {
     if (h.label) doc.secLabels.set(h.label, String(num));
   }
   for (const h of headings) {
-    const text = oneLine(convert(h.body, "plain", doc));
+    const text = oneLine(convert(h.body, "plain", docAt(h.start)));
     if (h.level === 1 && h.numbered && text && !ABSTRACT.test(text)) info.sections.push(text);
   }
 
   // 概要: 体裁の関数の引数, #abstract[...], 「概要」という見出しの節, #let abstract の順に探す.
-  let abstract = templateArg(masked, "abstract", TEMPLATE, "markdown", doc);
+  let abstract = templateArg(searchable, "abstract", TEMPLATE, "markdown", docAt);
   if (!abstract) {
-    const m = /#abstract(?=[([])/.exec(masked);
+    const m = /#abstract(?=[([])/.exec(searchable);
     if (m) {
       const call = src.slice(m.index + 1, skipCode(src, m.index + 1));
       const b = call.indexOf("[");
       const e = b < 0 ? -1 : balancedEnd(call, b);
-      if (e > 0) abstract = toMarkdown(call.slice(b + 1, e - 1), doc);
+      if (e > 0) abstract = toMarkdown(call.slice(b + 1, e - 1), docAt(m.index));
     }
   }
   if (!abstract) {
     const k = headings.findIndex((h) => ABSTRACT.test(h.body.trim()));
-    if (k >= 0) abstract = toMarkdown(src.slice(headings[k].end, headings[k + 1]?.start ?? src.length), doc);
+    if (k >= 0) abstract = toMarkdown(src.slice(headings[k].end, headings[k + 1]?.start ?? src.length), docAt(headings[k].end));
   }
   if (!abstract && doc.contents.has("abstract")) abstract = contentMarkdown("abstract", doc);
   info.abstract = abstract || null;
