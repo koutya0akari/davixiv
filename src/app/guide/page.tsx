@@ -18,7 +18,7 @@ export default function Guide() {
           <Link href="/login">Google でログイン</Link> する.
         </li>
         <li>
-          <Link href="/submit">投稿する</Link> で TeX の主ファイルと PDF を選ぶ. TeX からタイトル・概要 (abstract 環境)・目次・数式マクロを読み取ってフォームに入れるので,
+          <Link href="/submit">投稿する</Link> で TeX か Typst の主ファイル (.tex, .typ) と PDF を選ぶ. ソースからタイトル・概要・目次・数式マクロを読み取ってフォームに入れるので,
           足りないところを直す.
         </li>
         <li>主分野 (arXiv の分類) を選び, 必要なら副分野 (cross-list) とタグを付けて送る.</li>
@@ -26,16 +26,16 @@ export default function Guide() {
       <p>PDF の 1 ページ目の左余白には「davixiv:スラッグv版番号 [分野] 日付」が印字される. 手元の PDF がどの版かがわかる.</p>
       <h2>改訂する</h2>
       <p>
-        原稿のページか <Link href="/me">管理画面</Link> の「改訂」から, 新しい PDF と TeX を送る. 版番号 (v2, v3, …) は自動で付き,
+        原稿のページか <Link href="/me">管理画面</Link> の「改訂」から, 新しい PDF とソース を送る. 版番号 (v2, v3, …) は自動で付き,
         古い版も残る. ファイルを選ばずに送るとタイトルや概要などの情報だけを直せる.
       </p>
       <h2>削除する</h2>
       <p>
         誤って上げた原稿やテストの投稿は, <Link href="/me">管理画面</Link> の「削除」か, 改訂のページの下の「削除」の欄で消せる.
-        原稿を消すと, すべての版の PDF と TeX, コメント, いいねも消える.
+        原稿を消すと, すべての版の PDF とソース, コメント, いいねも消える.
       </p>
       <p>
-        版ごとに消すときは, 改訂のページの下の欄を使う. 過去の版は「取り下げ」にする. PDF と TeX は消えるが,
+        版ごとに消すときは, 改訂のページの下の欄を使う. 過去の版は「取り下げ」にする. PDF とソース は消えるが,
         投稿履歴には番号と取り下げの理由が残り, 番号は詰めない (印字した版番号やリンクとずれないように). 上げた直後の誤りなら
         「最新の版を削除」で履歴からも消せ, その番号は次に投稿する版にもう一度使われる. 読める版は 1 つは残す必要がある.
         どれも元には戻せない.
@@ -55,6 +55,18 @@ export default function Guide() {
       <p>
         Markdown で書き, 数式は <code>$...$</code> と <code>$$...$$</code> で囲む. TeX のプリアンブルにある{" "}
         <code>\newcommand</code> と <code>\DeclareMathOperator</code> はそのまま使える.
+      </p>
+      <h2>Typst の原稿</h2>
+      <p>
+        Typst で書いた原稿は <code>.typ</code> のファイルと, Typst で書き出した PDF を選ぶ (サイトの上でコンパイルはしない). タイトルは{" "}
+        <code>#show: article.with(title: [...])</code> のような体裁の関数の引数か <code>#set document(title: ...)</code> から, 概要は{" "}
+        <code>abstract: [...]</code> の引数か「概要」という見出しの節から, 目次は <code>=</code> の見出しから読み取る.
+      </p>
+      <p>
+        数式は TeX の書き方に変換して入れる. タイトルや概要を手で直すときと, コメントを書くときの数式は TeX の書き方にする.{" "}
+        <code>#let cF = $cal(F)$</code> や <code>#let Hom = math.op(&quot;Hom&quot;)</code> で定義した名前は, <code>\cF</code>, <code>\Hom</code>{" "}
+        のように書けば使える (名前が英字だけのとき. TeX の命令と重なる名前は使えないことがある). 定義を別の <code>.typ</code>{" "}
+        に分けているときは, 「そのほかのソース」に加えると読み取る.
       </p>
     </div>
   );

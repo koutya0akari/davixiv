@@ -1,11 +1,12 @@
 # davixiv
 
-数学の原稿 (PDF と TeX) を置いて読むためのサイト. Next.js (Cloudflare Workers) + Supabase.
+数学の原稿 (PDF と, TeX か Typst のソース) を置いて読むためのサイト. Next.js (Cloudflare Workers) + Supabase.
 
 - 閲覧はログイン不要. 投稿は Google でログインした人なら誰でもできる.
 - 原稿ごとに概要のページ `/abs/<スラッグ>` と PDF の URL `/pdf/<スラッグ>` (最新版), `/pdf/<スラッグ>/v2` (版を指定) がある.
 - 分野は arXiv の math.* と math-ph (`supabase/schema.sql` の末尾).
 - 投稿時に TeX からタイトル・概要 (abstract 環境か `\section*{概要}`)・目次・数式マクロを読み取る. 概要と見出しの数式は KaTeX で描画し, 原稿の `\newcommand` が使える.
+- Typst の原稿 (`.typ`) からも同じ項目を読み取る. 数式 (`#let` の定義も含む) は投稿するときに TeX に変換するので, データベースと表示は TeX の原稿と同じである. PDF は手元で書き出したものを置く.
 - PDF の 1 ページ目の左余白に `davixiv:<スラッグ>v<版> [分野] 日付` を印字してから保存する.
 
 ## 構成
@@ -16,8 +17,12 @@
 | `src/lib/data.ts` | 公開データの読み取り (`unstable_cache`, タグ `papers`) |
 | `wrangler.jsonc`, `open-next.config.ts` | Cloudflare Workers の設定 (OpenNext) |
 | `src/app/actions.ts` | 投稿・改訂の登録 (サーバーアクション. ログインと所有者を確かめる) |
-| `src/components/SubmitForm.tsx` | 投稿フォーム. PDF と TeX はブラウザから Supabase Storage へ直接送る |
+| `src/components/SubmitForm.tsx` | 投稿フォーム. PDF とソースはブラウザから Supabase Storage へ直接送る |
+| `src/lib/source.ts` | 拡張子で TeX と Typst を見分けて読む. 置けるファイルの種類もここで決める |
 | `src/lib/tex.ts` | TeX からの情報の読み取り |
+| `src/lib/typst.ts` | Typst からの情報の読み取り |
+| `src/lib/typst-math.ts`, `src/lib/typst-symbols.ts` | Typst の数式から TeX への変換と, 記号の対応表 (Typst 0.14) |
+| `tests/` | Typst の読み取りのテスト (`npm test`) |
 | `src/lib/stamp.ts` | PDF への版の印字 |
 | `scripts/upload.ts` | 手元の原稿をコマンドで登録する |
 
@@ -103,12 +108,12 @@ node --env-file=.env.local scripts/upload.ts --owner you@gmail.com --category ma
      --cross math.AT,math.CT "../Algebraic Geometry/animated_flat_cotangent.tex"
 ```
 
-同じスラッグの原稿がすでにあれば次の版 (v2, v3, ...) として登録する. PDF は TeX と同じ名前のものを使う (別なら 2 番目の引数で渡す).
+同じスラッグの原稿がすでにあれば次の版 (v2, v3, ...) として登録する. `.typ` も同じように渡せる. PDF はソースと同じ名前のものを使う (別なら 2 番目の引数で渡す).
 
 ## 制限
 
 - Supabase の無料枠: Storage 1GB, 1 ファイル 50MB. 7 日間アクセスがないとプロジェクトが一時停止する.
 - 1 人が置けるファイルは合計 200MB まで (`supabase/schema.sql` の `papers_storage_quota` で変える).
 - 大きさの上限 (著者 100 人, タグ 50 個, 副分野 10 個, 目次 500 項目, ソース 50 個など) は `schema.sql` の check 制約と `src/app/actions.ts` の `LIMITS` の両方にある. 変えるときは両方を直す.
-- 原稿のソースとして置けるのは `.tex .bib .bbl .sty .cls .bst .txt`. 画像は置けない.
+- 原稿のソースとして置けるのは `.tex .typ .bib .bbl .sty .cls .bst .yml .yaml .csl .txt`. 画像は置けない.
 - コメント (議論) 機能はまだない. 原稿ごとの ID (`papers.id`, `slug`) は安定しているので, 後から表を足して付けられる.

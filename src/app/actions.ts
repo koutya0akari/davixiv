@@ -213,7 +213,7 @@ export async function deleteLatestVersion(slug: string): Promise<DeleteResult> {
   return { ok: true, warning };
 }
 
-/** 過去の版を取り下げる. 番号と履歴の行は残し, PDF と TeX のファイルを消す. */
+/** 過去の版を取り下げる. 番号と履歴の行は残し, PDF とソース のファイルを消す. */
 export async function withdrawVersion(slug: string, n: number, reason: string): Promise<DeleteResult> {
   const r = await loadOwnPaper(slug);
   if (typeof r === "string") return { ok: false, error: r };
