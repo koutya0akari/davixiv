@@ -459,7 +459,6 @@ export function parseTypst(source: string, others: string[] = []): TypstInfo {
   const mathNames = new Map<string, TypstDef>();
   for (const other of others.map(clean)) readLets(maskRaw(other), { ...doc, src: other, contents: new Map() }, mathNames);
   readLets(masked, doc, mathNames);
-  scope.warn.clear(); // 使われない定義の中の未対応は知らせない.
 
   for (const m of masked.matchAll(/<([\p{L}\p{N}_:.-]+)>/gu)) doc.labels.add(m[1]);
 

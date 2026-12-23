@@ -103,6 +103,18 @@ test("空の括弧は, 参照を消した跡だけを取り除く", () => {
   assert.equal(p.abstract, "$f ()$ と $()$ と `g()` を定理 で使う.");
 });
 
+test("コード片の中の括弧や $ で概要を切らない", () => {
+  assert.equal(parseTypst("#abstract[Hello `a ] b $` world]").abstract, "Hello `a ] b $` world");
+  assert.equal(parseTypst('#show: article.with(title: "T", abstract: [x ```c a[0]] ``` y])').abstract, "x ```c a[0]] ``` y");
+});
+
+test("#let の中の未対応は, その定義を使ったときに知らせる", () => {
+  const lets = "#let a = $phantom(x)$\n#let b = $a + 1$\n#let f(x) = $foo(#x)$\n";
+  assert.deepEqual(parseTypst(`${lets}#abstract[$x$]`).unsupported, []);
+  assert.deepEqual(parseTypst("#let inv = $phantom(x)$\n#let two = $inv + 1$\n#abstract[$two$]").unsupported, ["phantom"]);
+  assert.deepEqual(parseTypst("#let ff(x) = $foo(#x)$\n#abstract[$ff(y)$]").unsupported, ["foo"]);
+});
+
 test("別の .typ の #let を使う", () => {
   const main = "#import \"macros.typ\": *\n#abstract[$cF$]";
   assert.deepEqual(parseTypst(main).unsupported, ["cF"]);

@@ -3,7 +3,7 @@
 import { CHARS, EMITTED, lookupSymbol, SHORTHANDS, STRETCHY, UNARY, WIDE } from "./typst-symbols.ts";
 
 /** 原稿の #let で定義された数式の名前. params の k 番目は tex の中で #k と書く. */
-export type TypstDef = { params: string[]; tex: string; rel?: boolean; op?: boolean };
+export type TypstDef = { params: string[]; tex: string; rel?: boolean; op?: boolean; /** 定義の中の変換できなかった名前. 使われたときに知らせる. */ warn?: string[] };
 export type TypstScope = {
   defs: Map<string, TypstDef>;
   /** 変換できなかった名前. */
@@ -325,6 +325,7 @@ class Parser {
     if (param) return this.maybeCall(atom(param), call);
     const def = this.scope.defs.get(name);
     if (def) {
+      markUsed(def, this.scope);
       if (!def.params.length) return this.maybeCall(defNode(def), call);
       if (call) return applyDef(def, flat(this.args()).map((a) => join(trim(a.nodes))));
       this.scope.warn.add(name);
@@ -410,6 +411,10 @@ function symbol(name: string): Node | null {
 }
 
 const unknown = (name: string): Node => atom(`\\operatorname{${escapeText(name)}}`, { tight: true });
+
+function markUsed(def: TypstDef, scope: TypstScope) {
+  for (const w of def.warn ?? []) scope.warn.add(w);
+}
 
 function defNode(def: TypstDef): Node {
   return atom(def.op ? def.tex : `{${def.tex}}`, { rel: def.rel, tight: true });
@@ -592,12 +597,17 @@ function wrap(l: string, inner: string, r: string): Node {
 
 // ---------------------------------------------------------------- コード (#let の右辺や # の後)
 
+/** コード片 (`...` か ```...```). */
+const RAW = /(`{3,})[\s\S]*?\1|`[^`]*`/y;
+
 /** s[i] の開き括弧に対応する閉じ括弧の次の位置. 文字列と数式の中は飛ばす. 閉じていなければ -1. */
 export function balancedEnd(s: string, i: number): number {
   const stack: string[] = [];
   for (let j = i; j < s.length; j++) {
     const c = s[j];
-    if (c === "\\") j++;
+    const raw = c === "`" ? matchAt(RAW, s, j) : null;
+    if (raw) j += raw[0].length - 1;
+    else if (c === "\\") j++;
     else if (c === '"' && stack[stack.length - 1] !== "[") {
       const m = matchAt(/"(?:\\[\s\S]|[^"\\])*"/y, s, j);
       if (!m) return -1;
@@ -646,7 +656,9 @@ export function splitArgs(s: string): string[] {
   let from = 0;
   for (let j = 0; j < s.length; j++) {
     const c = s[j];
-    if (c === ",") {
+    const raw = c === "`" ? matchAt(RAW, s, j) : null;
+    if (raw) j += raw[0].length - 1;
+    else if (c === ",") {
       out.push(s.slice(from, j));
       from = j + 1;
     } else if (c === "(" || c === "[" || c === "{") {
@@ -770,6 +782,7 @@ export function evalCode(s: string, i: number, scope: TypstScope, params: Map<st
   if (param) return called ? null : { node: atom(param), end: j };
   const def = scope.defs.get(name);
   if (def) {
+    markUsed(def, scope);
     if (!def.params.length) return called ? null : { node: defNode(def), end: j };
     return called ? { node: applyDef(def, pos.map((a) => join(a.nodes))), end: j } : null;
   }
@@ -800,16 +813,17 @@ export function typstMathToTex(src: string, scope: TypstScope): string {
 /** #let name(params) = body の右辺 (位置 i から) を読む. 数式として扱えなければ null. */
 export function readDef(s: string, i: number, params: string[], scope: TypstScope): { def: TypstDef; end: number; text: boolean } | null {
   const bound = new Map(params.map((p, k) => [p, `#${k + 1}`]));
+  const warn = new Set<string>();
   let r: ReturnType<typeof evalCode> = null;
   try {
-    r = evalCode(s, i, scope, bound);
+    r = evalCode(s, i, { ...scope, warn }, bound);
   } catch {
     // 入れ子が深すぎるものは定義がないものとして扱う.
   }
   if (!r) return null;
   const { node } = r;
   return {
-    def: { params, tex: node.tex, rel: node.rel, op: /^\\operatorname\*?\{[^{}]*\}$/.test(node.tex) || node.tight },
+    def: { params, tex: node.tex, rel: node.rel, op: /^\\operatorname\*?\{[^{}]*\}$/.test(node.tex) || node.tight, warn: [...warn] },
     end: r.end,
     text: node.kind === "text",
   };
