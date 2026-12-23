@@ -262,6 +262,50 @@ test("未対応の改善提案の件数は, 対応済み・非表示・削除に
   assert.deepEqual(await counts(), { all: 2, open: 1 });
 });
 
+test("コメントは原稿の投稿者に, 返信は議論に加わった人にも通知し, 書いた本人には通知しない", async () => {
+  const notified = async (id: string) =>
+    (await db.query<{ user_id: string }>("select user_id from notifications where comment_id = $1 order by user_id", [id])).rows.map((r) => r.user_id);
+  const reply = async (uid: string, parent: string) =>
+    (await as<{ id: string }>(uid, "insert into comments (paper_id, parent_id, body) values ($1, $2, 'r') returning id", [PAPER, parent]))[0].id;
+  const [{ id: top }] = await comment(BOB);
+  assert.deepEqual(await notified(top), [ALICE]);
+  assert.deepEqual(await notified((await comment(ALICE))[0].id), []);
+  const first = await reply(CAROL, top);
+  assert.deepEqual(await notified(first), [ALICE, BOB]);
+  // 返信への返信も, 同じ議論の全員に届く.
+  assert.deepEqual(await notified(await reply(ALICE, first)), [BOB, CAROL]);
+  await as(CAROL, "update comments set deleted = true where id = $1", [first]);
+  assert.deepEqual(await notified(await reply(ALICE, top)), [BOB]);
+});
+
+test("通知は本人だけが読んで既読にでき, 自分では作れない", async () => {
+  const [{ id }] = await comment(BOB);
+  await denied(as(null, "select * from notifications"));
+  await none(as(BOB, "select * from notifications"));
+  await none(as(BOB, "update notifications set read_at = now() returning comment_id"));
+  await denied(as(BOB, "insert into notifications (user_id, comment_id) values ($1, $2)", [ALICE, id]));
+  await denied(as(ALICE, "update notifications set user_id = $1", [BOB]));
+  await denied(as(ALICE, "delete from notifications"));
+  assert.equal((await as(ALICE, "update notifications set read_at = now() where read_at is null returning comment_id")).length, 1);
+  await none(as(ALICE, "select * from notifications where read_at is null"));
+});
+
+test("隠したコメントや原稿, 削除したコメントの通知は出ない", async () => {
+  const [{ id }] = await comment(BOB);
+  const seen = async (uid: string) => (await as(uid, "select * from notifications")).length;
+  await as(CAROL, "insert into comments (paper_id, parent_id, body) values ($1, $2, 'r')", [PAPER, id]);
+  await admin(CAROL);
+  assert.deepEqual([await seen(ALICE), await seen(BOB)], [2, 1]);
+  await hideComment(CAROL, id);
+  assert.equal(await seen(ALICE), 1);
+  await hideComment(CAROL, id, false);
+  await hidePaper(CAROL);
+  assert.deepEqual([await seen(ALICE), await seen(BOB)], [2, 0]);
+  await hidePaper(CAROL, false);
+  await as(BOB, "update comments set deleted = true where id = $1", [id]);
+  assert.deepEqual([await seen(ALICE), await seen(BOB)], [1, 1]);
+});
+
 test("通報はログインした人が送れ, 管理者だけが読んで片付けられる", async () => {
   const send = (uid: string | null, commentId: string | null = null) =>
     as(uid, "insert into reports (paper_id, comment_id, reason) values ($1, $2, 'r')", [PAPER, commentId]);

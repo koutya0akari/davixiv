@@ -14,6 +14,7 @@ import { setCommentHidden } from "@/app/moderation-actions";
 import { askAndReport } from "@/components/Moderation";
 import { supabaseConfigured } from "@/lib/env";
 import { getBrowserClient } from "@/lib/supabase/browser";
+import { markRead } from "@/lib/supabase/notifications";
 import { useAdmin } from "@/lib/supabase/use-admin";
 
 /** サーバーで用意する 1 件のコメント (本文の HTML は KaTeX で描画済み). */
@@ -68,6 +69,7 @@ export function Discussion({ paperId, slug, ownerId, versions, macros, comments 
       setUser(uid);
       const ids = idsKey ? idsKey.split(",") : [];
       if (!uid || !ids.length) return;
+      markRead(ids); // このページで読めるコメントの通知は既読にする
       const { data: rows } = await supabase.from("comment_likes").select("comment_id").eq("user_id", uid).in("comment_id", ids);
       setLiked(new Set((rows ?? []).map((r) => r.comment_id as string)));
     });
