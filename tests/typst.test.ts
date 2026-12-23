@@ -142,13 +142,13 @@ test("保存する名前は拡張子を保ち, 重ならない", () => {
 });
 
 test("コードの中の attach の添字を残す", () => {
-  const p = parseTypst("#let closure(x) = math.attach(x, t: $star$)\n#let low(x, i) = math.attach(x, b: i, tl: [*], t: none)\n#abstract[$closure(y)$]");
+  const p = parseTypst("#let closure(x) = math.attach(x, t: $star$)\n#let low(x, i) = math.attach(x, b: i, tl: $*$, t: none)\n#abstract[$closure(y)$]");
   assert.equal(p.abstract, "${{{y}}^{\\star}}$");
   assert.equal(p.macros["\\closure"], "{#1}^{\\star}");
   assert.match(p.macros["\\low"], /\{#1\}_\{#2\}$/);
   assert.deepEqual(p.unsupported, []);
-  assert.deepEqual(parseTypst("#let f(x) = math.attach(x, t: foo)\n#abstract[$f(y)$]").unsupported, ["foo"]);
-  assert.deepEqual(parseTypst('#let m(x) = math.mat(delim: "[", x)\n#abstract[$m(y)$]').unsupported, []);
+  assert.deepEqual(parseTypst("#let ff(x) = math.attach(x, t: foo)\n#abstract[$ff(y)$]").unsupported, ["foo"]);
+  assert.deepEqual(parseTypst('#let mm(x) = math.mat(delim: "[", x)\n#abstract[$mm(y)$]').unsupported, []);
 });
 
 test("別の .typ の #let を使う", () => {
