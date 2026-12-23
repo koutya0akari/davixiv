@@ -360,7 +360,7 @@ class Parser {
       const before = new Set(this.scope.warn);
       const nodes = trim(this.seq((c) => c === "," || c === ";" || c === ")"));
       // delim: #none や accent(x, hat) の hat のような指定は数式の中身ではない.
-      if ((nm && !/^[tb][lr]?$/.test(nm[1])) || (fn === "accent" && rows[0].length)) {
+      if ((nm && !ATTACH_KEY.test(nm[1])) || (fn === "accent" && rows[0].length)) {
         for (const w of this.scope.warn) if (!before.has(w)) this.scope.warn.delete(w);
       }
       const arg = { nodes, src: this.s.slice(from, this.i).trim() };
@@ -444,6 +444,9 @@ const FUNCTIONS = new Set(
   ).split(" "),
 );
 const isFunction = (name: string) => FUNCTIONS.has(name) || name in UNARY;
+
+/** attach の添字の名前. 値は指定ではなく数式の中身. */
+const ATTACH_KEY = /^[tb][lr]?$/;
 
 const MATRIX: Record<string, string> = { "(": "pmatrix", ")": "pmatrix", "[": "bmatrix", "]": "bmatrix", "{": "Bmatrix", "}": "Bmatrix", "|": "vmatrix", "||": "Vmatrix", "‖": "Vmatrix" };
 
@@ -765,8 +768,15 @@ export function evalCode(s: string, i: number, scope: TypstScope, params: Map<st
     called = true;
     for (const a of splitArgs(s.slice(j + 1, e - 1))) {
       const m = /^([\p{L}_][\p{L}\p{N}_-]*)\s*:\s*([\s\S]*)$/u.exec(a);
-      if (m) named[m[1]] = { nodes: [], src: m[2] };
-      else pos.push(evalArg(a));
+      if (!m) pos.push(evalArg(a));
+      else if (!ATTACH_KEY.test(m[1])) named[m[1]] = { nodes: [], src: m[2] };
+      else if (m[2].trim() !== "none") {
+        // attach の添字. 読めないときは, 黙って消さずに知らせる.
+        const r = evalCode(m[2], 0, scope, params);
+        const ok = r && !m[2].slice(r.end).trim();
+        if (!ok) scope.warn.add(m[2].trim().slice(0, 30));
+        named[m[1]] = { nodes: ok ? [r.node] : [], src: m[2] };
+      }
     }
     j = e;
   }
