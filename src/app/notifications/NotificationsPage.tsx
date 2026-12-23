@@ -57,7 +57,8 @@ export function NotificationsPage() {
   return (
     <>
       {error && <p className="err">{error}</p>}
-      {rows.some((r) => !r.read_at) && (
+      {/* 一覧に出しきれない古い未読もあり得るので, 上限まであるときはいつも出す. */}
+      {(rows.length === LIMIT || rows.some((r) => !r.read_at)) && (
         <p>
           <button
             className="button secondary"
