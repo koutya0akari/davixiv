@@ -25,6 +25,9 @@ export type Version = {
   pages: number | null;
   note: string;
   created_at: string;
+  /** 取り下げた日時 (取り下げていなければ null). 取り下げた版はファイルが消えていて, 番号と履歴だけが残る. */
+  withdrawn_at: string | null;
+  withdrawn_reason: string;
   uploader: { display_name: string } | null;
 };
 
@@ -69,7 +72,7 @@ export type Comment = {
 
 const PAPER_SELECT = `*,
   owner_profile:profiles!papers_owner_fkey(display_name),
-  versions(n, pdf_path, source_paths, pages, note, created_at, uploader:profiles!versions_uploaded_by_fkey(display_name))`;
+  versions(*, uploader:profiles!versions_uploaded_by_fkey(display_name))`;
 
 const COMMENT_SELECT = `comments(id, parent_id, author, kind, version, location, body, resolved, deleted, like_count,
   created_at, updated_at, author_profile:profiles!comments_author_fkey(display_name))`;
@@ -77,7 +80,9 @@ const COMMENT_SELECT = `comments(id, parent_id, author, kind, version, location,
 function normalize(p: Paper): Paper {
   return {
     ...p,
-    versions: [...(p.versions ?? [])].sort((a, b) => a.n - b.n),
+    versions: [...(p.versions ?? [])]
+      .map((v) => ({ ...v, withdrawn_at: v.withdrawn_at ?? null, withdrawn_reason: v.withdrawn_reason ?? "" }))
+      .sort((a, b) => a.n - b.n),
     comments: p.comments && [...p.comments].sort((a, b) => a.created_at.localeCompare(b.created_at)),
   };
 }
@@ -108,8 +113,8 @@ async function loadPapers(): Promise<Paper[]> {
     .select(PAPER_SELECT)
     .order("updated_at", { ascending: false });
   if (error) throw new Error(`原稿を読めない: ${error.message}`);
-  // 版のない原稿 (登録の途中や, API を直接呼んで作られたもの) は一覧に出さない.
-  return (data as Paper[]).map(normalize).filter((p) => p.versions.length > 0);
+  // 読める版のない原稿 (登録の途中や, API を直接呼んで作られたもの) は一覧に出さない.
+  return (data as Paper[]).map(normalize).filter((p) => latest(p));
 }
 
 export const getPaper = unstable_cache(loadPaper, ["paper"], { tags: ["papers"], revalidate: HOUR });
@@ -125,8 +130,9 @@ async function loadPaper(slug: string): Promise<Paper | null> {
   return data ? normalize(data as Paper) : null;
 }
 
+/** 取り下げていない版のうち最新のもの. */
 export function latest(p: Paper): Version | undefined {
-  return p.versions.at(-1);
+  return p.versions.findLast((v) => !v.withdrawn_at);
 }
 
 export function fmtDate(iso: string, withTime = false): string {

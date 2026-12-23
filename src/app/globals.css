@@ -219,3 +219,6 @@ span.like.small { cursor: default; }
 .danger-row:first-of-type { border-top: 0; }
 .danger-row .hint { margin: 4px 0 0; }
 .button.danger { background: transparent; color: var(--danger); border-color: var(--danger); white-space: nowrap; }
+.withdraw-list { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.history li.withdrawn > b { text-decoration: line-through; color: var(--muted); }
+.badge.withdrawn { color: var(--danger); border-color: var(--danger); }

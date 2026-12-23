@@ -115,15 +115,22 @@ async function AbsBody({ params }: Pick<PageProps<"/abs/[slug]">, "params">) {
           <h3>投稿履歴</h3>
           <ol className="history">
             {[...p.versions].reverse().map((ver) => (
-              <li key={ver.n}>
+              <li key={ver.n} id={`v${ver.n}`} className={ver.withdrawn_at ? "withdrawn" : undefined}>
                 <b>v{ver.n}</b> {fmtDate(ver.created_at)}{" "}
                 <span className="muted">
                   ({ver.uploader?.display_name}
                   {ver.pages ? `, ${ver.pages} ページ` : ""})
                 </span>{" "}
-                [<a href={`/pdf/${p.slug}/v${ver.n}`}>pdf</a>]
+                {ver.withdrawn_at ? (
+                  <span className="badge withdrawn">{fmtDate(ver.withdrawn_at)} 取り下げ</span>
+                ) : (
+                  <>
+                    [<a href={`/pdf/${p.slug}/v${ver.n}`}>pdf</a>]
+                  </>
+                )}
+                {ver.withdrawn_at && ver.withdrawn_reason && <div className="note">理由: {ver.withdrawn_reason}</div>}
                 {ver.note && <div className="note">{ver.note}</div>}
-                {ver.source_paths.length > 0 && (
+                {!ver.withdrawn_at && ver.source_paths.length > 0 && (
                   <div className="src">
                     ソース:{" "}
                     {ver.source_paths.map((s, i) => (
@@ -155,7 +162,7 @@ async function AbsBody({ params }: Pick<PageProps<"/abs/[slug]">, "params">) {
         paperId={p.id}
         slug={p.slug}
         ownerId={p.owner}
-        versions={p.versions.map((x) => x.n)}
+        versions={p.versions.filter((x) => !x.withdrawn_at).map((x) => x.n)}
         macros={p.macros}
         comments={comments}
       />

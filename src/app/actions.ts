@@ -146,7 +146,8 @@ export async function submitPaper(input: SubmitInput): Promise<SubmitResult> {
 
 export type DeleteResult = { ok: true; warning?: string } | { ok: false; error: string };
 
-type OwnPaper = { id: string; versions: { n: number; pdf_path: string; source_paths: string[] }[] };
+type OwnVersion = { n: number; pdf_path: string; source_paths: string[]; withdrawn_at?: string | null };
+type OwnPaper = { id: string; versions: OwnVersion[] };
 
 /** ログイン中の利用者が投稿者である原稿を, 版のファイルの場所と一緒に読む. */
 async function loadOwnPaper(slug: string): Promise<{ supabase: Awaited<ReturnType<typeof createClient>>; paper: OwnPaper } | string> {
@@ -157,7 +158,7 @@ async function loadOwnPaper(slug: string): Promise<{ supabase: Awaited<ReturnTyp
   if (!user) return "ログインしていない.";
   const { data } = await supabase
     .from("papers")
-    .select("id, owner, versions(n, pdf_path, source_paths)")
+    .select("id, owner, versions(*)")
     .eq("slug", slug)
     .maybeSingle();
   if (!data) return `原稿 ${slug} がない.`;
@@ -172,7 +173,9 @@ async function removeFiles(supabase: Awaited<ReturnType<typeof createClient>>, p
   return error ? `ページは消したが, ファイルの一部を消せなかった (${error.message}).` : undefined;
 }
 
-const filesOf = (v: OwnPaper["versions"][number]) => [v.pdf_path, ...(v.source_paths ?? [])];
+// 取り下げた版のファイルはすでに消えている.
+const filesOf = (v: OwnVersion) => (v.withdrawn_at ? [] : [v.pdf_path, ...(v.source_paths ?? [])]);
+const isActive = (v: OwnVersion) => !v.withdrawn_at;
 
 /** 原稿を, すべての版・コメント・いいねとファイルごと消す. 投稿者だけができる. */
 export async function deletePaper(slug: string): Promise<DeleteResult> {
@@ -193,9 +196,10 @@ export async function deleteLatestVersion(slug: string): Promise<DeleteResult> {
   const r = await loadOwnPaper(slug);
   if (typeof r === "string") return { ok: false, error: r };
   const { supabase, paper } = r;
-  const latest = paper.versions.reduce<OwnPaper["versions"][number] | null>((a, v) => (!a || v.n > a.n ? v : a), null);
+  const latest = paper.versions.reduce<OwnVersion | null>((a, v) => (!a || v.n > a.n ? v : a), null);
   if (!latest) return { ok: false, error: "版がない." };
-  if (paper.versions.length < 2) return { ok: false, error: "版が 1 つしかない. 原稿ごと削除する." };
+  if (!paper.versions.some((v) => v.n !== latest.n && isActive(v)))
+    return { ok: false, error: "ほかに読める版がない. 原稿ごと削除する." };
   const { data, error } = await supabase
     .from("versions")
     .delete()
@@ -207,6 +211,34 @@ export async function deleteLatestVersion(slug: string): Promise<DeleteResult> {
   const warning = await removeFiles(supabase, filesOf(latest));
   updateTag("papers");
   return { ok: true, warning };
+}
+
+/** 過去の版を取り下げる. 番号と履歴の行は残し, PDF と TeX のファイルを消す. */
+export async function withdrawVersion(slug: string, n: number, reason: string): Promise<DeleteResult> {
+  const r = await loadOwnPaper(slug);
+  if (typeof r === "string") return { ok: false, error: r };
+  const { supabase, paper } = r;
+  const target = paper.versions.find((v) => v.n === n);
+  if (!target) return { ok: false, error: `v${n} がない.` };
+  if (!isActive(target)) return { ok: false, error: `v${n} はすでに取り下げてある.` };
+  if (!paper.versions.some((v) => v.n !== n && isActive(v)))
+    return { ok: false, error: "ほかに読める版がない. すべて消すなら原稿ごと削除する." };
+  const withdrawn_reason = reason.trim().slice(0, 500);
+  const { data, error } = await supabase
+    .from("versions")
+    // 日時はトリガーが now() に置き換える.
+    .update({ withdrawn_at: new Date().toISOString(), withdrawn_reason })
+    .eq("paper_id", paper.id)
+    .eq("n", n)
+    .select("n");
+  if (error) {
+    const m = /^version_\w+: (.*)$/.exec(error.message);
+    return { ok: false, error: m ? `${m[1]}.` : `v${n} を取り下げられない: ${error.message}` };
+  }
+  if (!data?.length) return { ok: false, error: `v${n} を取り下げる権限がない.` };
+  const warning = await removeFiles(supabase, filesOf(target));
+  updateTag("papers");
+  return { ok: true, warning: warning && `v${n} は取り下げたが, ${warning.replace(/^ページは消したが, /, "")}` };
 }
 
 export async function updateDisplayName(name: string): Promise<{ ok: boolean; error?: string }> {

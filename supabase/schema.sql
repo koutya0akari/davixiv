@@ -107,6 +107,12 @@ create table if not exists public.versions (
 alter table public.versions drop constraint if exists versions_size_limits;
 alter table public.versions add constraint versions_size_limits check (cardinality(source_paths) <= 50);
 
+-- 版の取り下げ: 番号と履歴の行は残し, PDF と TeX のファイルだけを消す (印字した番号やリンクとずれないように).
+alter table public.versions add column if not exists withdrawn_at timestamptz;
+alter table public.versions add column if not exists withdrawn_reason text not null default '';
+alter table public.versions drop constraint if exists versions_withdrawn_reason_len;
+alter table public.versions add constraint versions_withdrawn_reason_len check (length(withdrawn_reason) <= 500);
+
 -- Storage のパスがログイン中の利用者のフォルダの中にあり, 空・"."・".." の部分を含まないか.
 create or replace function public.is_own_path(path text) returns boolean
 language sql stable set search_path = '' as $$
@@ -143,6 +149,8 @@ begin
   end if;
   new.n := expected;
   new.created_at := now();
+  new.withdrawn_at := null;
+  new.withdrawn_reason := '';
   return new;
 end $$;
 
@@ -156,7 +164,31 @@ revoke update on public.versions from anon, authenticated;
 revoke update on public.profiles from anon, authenticated;
 grant update (category, cross_lists, title, subtitle, authors, abstract, tags, sections, macros)
   on public.papers to authenticated;
-grant update (note) on public.versions to authenticated;
+grant update (note, withdrawn_at, withdrawn_reason) on public.versions to authenticated;
+
+-- 取り下げは一方向で, 日時はデータベースが決める. 取り下げていない版を 1 つは残す (全部なら原稿ごと削除する).
+create or replace function public.before_version_update() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if new.withdrawn_at is distinct from old.withdrawn_at then
+    if old.withdrawn_at is not null then
+      raise exception 'version_withdrawn: 取り下げた版は戻せない';
+    end if;
+    perform 1 from public.papers where id = old.paper_id for update;
+    if not exists (select 1 from public.versions v
+                   where v.paper_id = old.paper_id and v.n <> old.n and v.withdrawn_at is null) then
+      raise exception 'version_last: 取り下げていない版が 1 つは要る. すべて消すなら原稿ごと削除する';
+    end if;
+    new.withdrawn_at := now();
+  elsif new.withdrawn_reason is distinct from old.withdrawn_reason and old.withdrawn_at is null then
+    raise exception 'version_withdrawn: 取り下げの理由は取り下げるときに書く';
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists before_version_update on public.versions;
+create trigger before_version_update before update on public.versions
+  for each row execute function public.before_version_update();
 grant update (display_name) on public.profiles to authenticated;
 
 -- ================================================================ 権限 (RLS)
@@ -203,12 +235,15 @@ create policy "versions: update note" on public.versions for update
   to authenticated
   using (exists (select 1 from public.papers p where p.id = paper_id and p.owner = auth.uid()))
   with check (exists (select 1 from public.papers p where p.id = paper_id and p.owner = auth.uid()));
--- 誤って上げた版の取り消し: 原稿の投稿者が最新の版だけを消せる. 最後の 1 版は消せない (原稿ごと消す).
+-- 誤って上げた版の取り消し: 原稿の投稿者が最新の版だけを消せる. 消した後にも取り下げていない版が
+-- 残るときに限る (残らないなら原稿ごと消す). 過去の版は消さずに取り下げる (上の withdrawn_at).
 drop policy if exists "versions: delete latest of own paper" on public.versions;
 create policy "versions: delete latest of own paper" on public.versions for delete
   to authenticated using (
     exists (select 1 from public.papers p where p.id = paper_id and p.owner = auth.uid())
     and n > 1
+    and exists (select 1 from public.versions w
+                where w.paper_id = versions.paper_id and w.n <> versions.n and w.withdrawn_at is null)
     and n = (select max(v.n) from public.versions v where v.paper_id = versions.paper_id)
   );
 

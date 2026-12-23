@@ -19,7 +19,7 @@ async function ReviseBody({ params }: Pick<PageProps<"/abs/[slug]/revise">, "par
       </nav>
       <h1>新しい版を投稿 / 情報を編集</h1>
       <SubmitForm mode="revise" categories={categories} paper={paper} />
-      <DangerZone owner={paper.owner} slug={slug} versions={paper.versions.map((v) => v.n)} />
+      <DangerZone owner={paper.owner} slug={slug} versions={paper.versions.map((v) => ({ n: v.n, withdrawn: !!v.withdrawn_at }))} />
     </>
   );
 }
