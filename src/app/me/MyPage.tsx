@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { updateDisplayName } from "@/app/actions";
+import { deletePaper, updateDisplayName } from "@/app/actions";
+import { confirmPaperDeletion } from "@/components/DangerZone";
 import { supabaseConfigured } from "@/lib/env";
 import { getBrowserClient } from "@/lib/supabase/browser";
 
@@ -13,6 +14,8 @@ export function MyPage() {
   const [name, setName] = useState("");
   const [rows, setRows] = useState<Row[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [listMsg, setListMsg] = useState<{ text: string; error: boolean } | null>(null);
 
   useEffect(() => {
     if (!supabaseConfigured) return;
@@ -66,6 +69,7 @@ export function MyPage() {
           新しく投稿する
         </Link>
       </p>
+      {listMsg && <p className={listMsg.error ? "err" : "ok"}>{listMsg.text}</p>}
       {rows.length === 0 ? (
         <p className="empty">まだ原稿はない.</p>
       ) : (
@@ -78,6 +82,22 @@ export function MyPage() {
                 {r.category} · v{Math.max(0, ...r.versions.map((v) => v.n))}
               </span>
               <Link href={`/abs/${r.slug}/revise`}>改訂</Link>
+              <button
+                className="linklike danger"
+                disabled={deleting !== null}
+                onClick={async () => {
+                  if (!confirmPaperDeletion(r.slug)) return;
+                  setDeleting(r.slug);
+                  setListMsg(null);
+                  const res = await deletePaper(r.slug);
+                  setDeleting(null);
+                  if (!res.ok) return setListMsg({ text: res.error, error: true });
+                  setRows((xs) => xs.filter((x) => x.slug !== r.slug));
+                  setListMsg({ text: res.warning ?? `${r.slug} を削除した.`, error: !!res.warning });
+                }}
+              >
+                {deleting === r.slug ? "削除中…" : "削除"}
+              </button>
             </li>
           ))}
         </ul>

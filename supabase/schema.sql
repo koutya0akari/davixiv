@@ -203,6 +203,14 @@ create policy "versions: update note" on public.versions for update
   to authenticated
   using (exists (select 1 from public.papers p where p.id = paper_id and p.owner = auth.uid()))
   with check (exists (select 1 from public.papers p where p.id = paper_id and p.owner = auth.uid()));
+-- 誤って上げた版の取り消し: 原稿の投稿者が最新の版だけを消せる. 最後の 1 版は消せない (原稿ごと消す).
+drop policy if exists "versions: delete latest of own paper" on public.versions;
+create policy "versions: delete latest of own paper" on public.versions for delete
+  to authenticated using (
+    exists (select 1 from public.papers p where p.id = paper_id and p.owner = auth.uid())
+    and n > 1
+    and n = (select max(v.n) from public.versions v where v.paper_id = versions.paper_id)
+  );
 
 -- ================================================================ ファイル置き場
 -- 公開バケット. 各利用者は自分の ID のフォルダ (<user id>/...) にだけ書ける.
@@ -235,6 +243,14 @@ create policy "papers bucket: upload own folder" on storage.objects for insert
     and (storage.foldername(name))[1] = auth.uid()::text
     and public.papers_storage_used() < public.papers_storage_quota()
   );
+-- 原稿や版を消すときに, 自分のフォルダのファイルを消せるようにする (Storage の削除には読み取りの権限も要る).
+-- 公開 URL での閲覧はこの権限によらない.
+drop policy if exists "papers bucket: read own folder" on storage.objects;
+create policy "papers bucket: read own folder" on storage.objects for select
+  to authenticated using (bucket_id = 'papers' and (storage.foldername(name))[1] = auth.uid()::text);
+drop policy if exists "papers bucket: delete own folder" on storage.objects;
+create policy "papers bucket: delete own folder" on storage.objects for delete
+  to authenticated using (bucket_id = 'papers' and (storage.foldername(name))[1] = auth.uid()::text);
 
 -- ================================================================ 議論 (コメントと改善提案) といいね
 -- コメントは原稿ごとのスレッドに付く. 返信は 1 段だけ (返信への返信は元のスレッドに付ける).
@@ -399,6 +415,18 @@ end $$;
 drop trigger if exists after_comment_like on public.comment_likes;
 create trigger after_comment_like after insert or delete on public.comment_likes
   for each row execute function public.count_comment_like();
+
+-- 版を消したら, その版を指していたコメントの「対象の版」を外す (後で同じ番号の新しい版が来るため).
+create or replace function public.forget_deleted_version() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  update public.comments set version = null where paper_id = old.paper_id and version = old.n;
+  return null;
+end $$;
+
+drop trigger if exists after_version_delete on public.versions;
+create trigger after_version_delete after delete on public.versions
+  for each row execute function public.forget_deleted_version();
 
 -- 件数を数え直す (このファイルを実行し直したときにずれを直す).
 update public.papers p set

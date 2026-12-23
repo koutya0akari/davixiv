@@ -211,3 +211,11 @@ span.like.small { cursor: default; }
 .badge.done { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .badge.loc { color: var(--fg); }
 .replies { margin: 8px 0 0 22px; padding-left: 12px; border-left: 2px solid var(--line); display: grid; gap: 10px; }
+
+/* 削除 (改訂のページの下, 投稿者だけに見える) */
+.danger-zone { margin-top: 48px; border: 1px solid var(--danger); border-radius: var(--radius); padding: 4px 18px 12px; }
+.danger-zone h2 { color: var(--danger); font-size: 1.05rem; }
+.danger-row { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--line); }
+.danger-row:first-of-type { border-top: 0; }
+.danger-row .hint { margin: 4px 0 0; }
+.button.danger { background: transparent; color: var(--danger); border-color: var(--danger); white-space: nowrap; }

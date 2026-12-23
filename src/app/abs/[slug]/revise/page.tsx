@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { DangerZone } from "@/components/DangerZone";
 import { SubmitForm } from "@/components/SubmitForm";
 import { getCategories, getPaper } from "@/lib/data";
 
@@ -18,6 +19,7 @@ async function ReviseBody({ params }: Pick<PageProps<"/abs/[slug]/revise">, "par
       </nav>
       <h1>新しい版を投稿 / 情報を編集</h1>
       <SubmitForm mode="revise" categories={categories} paper={paper} />
+      <DangerZone owner={paper.owner} slug={slug} versions={paper.versions.map((v) => v.n)} />
     </>
   );
 }

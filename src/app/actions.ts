@@ -1,6 +1,6 @@
 "use server";
 import { updateTag } from "next/cache";
-import { SLUG_RE, isOwnPath } from "@/lib/env";
+import { BUCKET, SLUG_RE, isOwnPath } from "@/lib/env";
 import { createClient } from "@/lib/supabase/server";
 
 export type SubmitInput = {
@@ -142,6 +142,71 @@ export async function submitPaper(input: SubmitInput): Promise<SubmitResult> {
 
   updateTag("papers");
   return { ok: true, slug, n };
+}
+
+export type DeleteResult = { ok: true; warning?: string } | { ok: false; error: string };
+
+type OwnPaper = { id: string; versions: { n: number; pdf_path: string; source_paths: string[] }[] };
+
+/** ログイン中の利用者が投稿者である原稿を, 版のファイルの場所と一緒に読む. */
+async function loadOwnPaper(slug: string): Promise<{ supabase: Awaited<ReturnType<typeof createClient>>; paper: OwnPaper } | string> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return "ログインしていない.";
+  const { data } = await supabase
+    .from("papers")
+    .select("id, owner, versions(n, pdf_path, source_paths)")
+    .eq("slug", slug)
+    .maybeSingle();
+  if (!data) return `原稿 ${slug} がない.`;
+  if (data.owner !== user.id) return "削除できるのは原稿の投稿者だけである.";
+  return { supabase, paper: data as OwnPaper };
+}
+
+/** Storage からファイルを消す. 消せなかったときは警告の文を返す (データベースの行はすでに消えている). */
+async function removeFiles(supabase: Awaited<ReturnType<typeof createClient>>, paths: string[]): Promise<string | undefined> {
+  if (!paths.length) return undefined;
+  const { error } = await supabase.storage.from(BUCKET).remove(paths);
+  return error ? `ページは消したが, ファイルの一部を消せなかった (${error.message}).` : undefined;
+}
+
+const filesOf = (v: OwnPaper["versions"][number]) => [v.pdf_path, ...(v.source_paths ?? [])];
+
+/** 原稿を, すべての版・コメント・いいねとファイルごと消す. 投稿者だけができる. */
+export async function deletePaper(slug: string): Promise<DeleteResult> {
+  const r = await loadOwnPaper(slug);
+  if (typeof r === "string") return { ok: false, error: r };
+  const { supabase, paper } = r;
+  // 行を先に消す (ファイルだけ消えて壊れたページが残らないように). 版・コメント・いいねは外部キーで一緒に消える.
+  const { data, error } = await supabase.from("papers").delete().eq("id", paper.id).select("id");
+  if (error) return { ok: false, error: `原稿を削除できない: ${error.message}` };
+  if (!data?.length) return { ok: false, error: "原稿を削除する権限がない." };
+  const warning = await removeFiles(supabase, paper.versions.flatMap(filesOf));
+  updateTag("papers");
+  return { ok: true, warning };
+}
+
+/** 最新の版だけを消す (誤って上げた版の取り消し). 版が 1 つしかないときは原稿ごと消す (deletePaper). */
+export async function deleteLatestVersion(slug: string): Promise<DeleteResult> {
+  const r = await loadOwnPaper(slug);
+  if (typeof r === "string") return { ok: false, error: r };
+  const { supabase, paper } = r;
+  const latest = paper.versions.reduce<OwnPaper["versions"][number] | null>((a, v) => (!a || v.n > a.n ? v : a), null);
+  if (!latest) return { ok: false, error: "版がない." };
+  if (paper.versions.length < 2) return { ok: false, error: "版が 1 つしかない. 原稿ごと削除する." };
+  const { data, error } = await supabase
+    .from("versions")
+    .delete()
+    .eq("paper_id", paper.id)
+    .eq("n", latest.n)
+    .select("n");
+  if (error) return { ok: false, error: `版を削除できない: ${error.message}` };
+  if (!data?.length) return { ok: false, error: `v${latest.n} を削除できない (ほかの版が先に登録されたか, 権限がない).` };
+  const warning = await removeFiles(supabase, filesOf(latest));
+  updateTag("papers");
+  return { ok: true, warning };
 }
 
 export async function updateDisplayName(name: string): Promise<{ ok: boolean; error?: string }> {
