@@ -1,10 +1,12 @@
 // 手元の原稿を davixiv に登録する (新規なら v1, 既存なら次の版).
 //
 //   node --env-file=.env.local scripts/upload.ts --owner you@gmail.com --category math.AG \
-//        [--cross math.AT,math.CT] [--slug name] [--tags "a,b"] [--note "変更点"] path/to/main.{tex,typ} [path/to/main.pdf]
+//        [--cross math.AT,math.CT] [--slug name] [--tags "a,b"] [--note "変更点"] \
+//        [--review unread|read|proofs] [--ai none|partial|mostly] [--license cc-by-4.0|cc-by-sa-4.0|cc0-1.0|reserved] path/to/main.{tex,typ} [path/to/main.pdf]
 //
 // .env.local に NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SECRET_KEY (service_role の鍵) が要る.
-// 改訂では, 指定しなかった著者・タグ・分野・副分野は今のまま残る (空にするなら --tags "" のように書く).
+// 新しい原稿では --review (確認の度合い), --ai (AI の利用), --license も必須である.
+// 改訂では, 指定しなかった著者・タグ・分野・副分野などは今のまま残る (空にするなら --tags "" のように書く).
 // --owner のアカウントは一度サイトにログインしておく.
 import { readFileSync } from "node:fs";
 import { basename, extname } from "node:path";
@@ -14,6 +16,7 @@ import { createClient } from "@supabase/supabase-js";
 import { isRejected } from "../src/lib/db-error.ts";
 import { MAIN_EXT, parseSource, storageName } from "../src/lib/source.ts";
 import { slugFromFilename } from "../src/lib/tex.ts";
+import { trustError, type Trust } from "../src/lib/trust.ts";
 import { stampPdf, stampText } from "../src/lib/stamp.ts";
 
 const { values: opt, positionals } = parseArgs({
@@ -26,6 +29,9 @@ const { values: opt, positionals } = parseArgs({
     tags: { type: "string" },
     authors: { type: "string" },
     note: { type: "string", default: "" },
+    review: { type: "string" },
+    ai: { type: "string" },
+    license: { type: "string" },
   },
 });
 
@@ -58,9 +64,16 @@ const info = parseSource(basename(mainPath), readFileSync(mainPath, "utf8"));
 if (info.unsupported.length) console.warn(`warning: TeX の数式に変換できない名前がある: ${info.unsupported.join(", ")}`);
 const slug = opt.slug ?? slugFromFilename(basename(mainPath));
 
-const { data: existing } = await sb.from("papers").select("id, owner, category, cross_lists, title, subtitle, authors, abstract, tags, versions(n)").eq("slug", slug).maybeSingle();
+const { data: existing } = await sb.from("papers").select("id, owner, category, cross_lists, title, subtitle, authors, abstract, tags, review_level, ai_use, license, versions(n)").eq("slug", slug).maybeSingle();
 if (existing && existing.owner !== ownerId) fail(`${slug} は別の人の原稿である`);
 const category = opt.category ?? existing?.category ?? fail("--category を指定する");
+const trust = {
+  review_level: opt.review ?? existing?.review_level ?? null,
+  ai_use: opt.ai ?? existing?.ai_use ?? null,
+  license: opt.license ?? existing?.license ?? null,
+} as Trust;
+const badTrust = trustError(trust, existing as Trust | null);
+if (badTrust) fail(`${badTrust} (--review, --ai, --license)`);
 const n = existing ? Math.max(0, ...existing.versions.map((v: { n: number }) => v.n)) + 1 : 1;
 
 const stamped = await stampPdf(new Uint8Array(readFileSync(pdfPath)), stampText(slug, n, category));
@@ -93,6 +106,7 @@ const fields = {
   tags: opt.tags === undefined ? (existing?.tags ?? []) : list(opt.tags),
   sections: info.sections,
   macros: info.macros,
+  ...trust,
 };
 
 let paperId = existing?.id as string | undefined;

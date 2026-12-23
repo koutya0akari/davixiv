@@ -5,10 +5,12 @@ import { deletePaper, updateDisplayName } from "@/app/actions";
 import { confirmPaperDeletion } from "@/components/DangerZone";
 import { supabaseConfigured } from "@/lib/env";
 import { getBrowserClient } from "@/lib/supabase/browser";
+import { useAdmin } from "@/lib/supabase/use-admin";
 
-type Row = { slug: string; title: string; category: string; updated_at: string; versions: { n: number }[] };
+type Row = { slug: string; title: string; category: string; updated_at: string; versions: { n: number }[]; hidden_at: string | null; hidden_reason: string };
 
 export function MyPage() {
+  const admin = useAdmin();
   const [uid, setUid] = useState<string | null | undefined>(supabaseConfigured ? undefined : null);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
@@ -27,7 +29,7 @@ export function MyPage() {
       setEmail(u.email ?? "");
       const [{ data: prof }, { data: papers }] = await Promise.all([
         supabase.from("profiles").select("display_name").eq("id", u.id).maybeSingle(),
-        supabase.from("papers").select("slug, title, category, updated_at, versions(n)").eq("owner", u.id).order("updated_at", { ascending: false }),
+        supabase.from("papers").select("slug, title, category, updated_at, versions(n), hidden_at, hidden_reason").eq("owner", u.id).order("updated_at", { ascending: false }),
       ]);
       setName(prof?.display_name ?? "");
       setRows((papers as Row[]) ?? []);
@@ -68,6 +70,14 @@ export function MyPage() {
         <Link className="button" href="/submit">
           新しく投稿する
         </Link>
+        {admin && (
+          <>
+            {" "}
+            <Link className="button secondary" href="/admin">
+              通報と非表示 (管理者)
+            </Link>
+          </>
+        )}
       </p>
       {listMsg && <p className={listMsg.error ? "err" : "ok"}>{listMsg.text}</p>}
       {rows.length === 0 ? (
@@ -77,11 +87,15 @@ export function MyPage() {
           {rows.map((r) => (
             <li key={r.slug}>
               <span className="id">{r.slug}</span>
-              <Link href={`/abs/${r.slug}`}>{r.title}</Link>
+              {r.hidden_at ? <span>{r.title}</span> : <Link href={`/abs/${r.slug}`}>{r.title}</Link>}
               <span className="muted">
                 {r.category} · v{Math.max(0, ...r.versions.map((v) => v.n))}
               </span>
-              <Link href={`/abs/${r.slug}/revise`}>改訂</Link>
+              {r.hidden_at ? (
+                <span className="badge withdrawn">管理者が非表示にした{r.hidden_reason && `: ${r.hidden_reason}`}</span>
+              ) : (
+                <Link href={`/abs/${r.slug}/revise`}>改訂</Link>
+              )}
               <button
                 className="linklike danger"
                 disabled={deleting !== null}

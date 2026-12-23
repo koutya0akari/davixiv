@@ -3,6 +3,7 @@ import { updateTag } from "next/cache";
 import { isRejected } from "@/lib/db-error";
 import { BUCKET, SLUG_RE, isOwnPath } from "@/lib/env";
 import { createClient } from "@/lib/supabase/server";
+import { trustError, type Trust } from "@/lib/trust";
 
 export type SubmitInput = {
   mode: "new" | "revise";
@@ -17,6 +18,7 @@ export type SubmitInput = {
   sections: string[];
   macros: Record<string, string>;
   note: string;
+  trust: Trust;
   /** 新しい版のファイル. revise で null なら情報の編集だけを行う.
    *  n は PDF に印字した版番号. データベースの採番と違えば (同時に改訂されたなど) 登録しない. */
   files: { n: number; pdfPath: string; sourcePaths: string[]; pages: number | null } | null;
@@ -75,6 +77,12 @@ export async function submitPaper(input: SubmitInput): Promise<SubmitResult> {
   if (badCross.length) return { ok: false, error: `分野 ${badCross.join(", ")} がない.` };
   if (crossLists.length > LIMITS.crossLists) return { ok: false, error: `副分野は ${LIMITS.crossLists} 個までにする.` };
 
+  const trust: Trust = {
+    review_level: input.trust?.review_level ?? null,
+    ai_use: input.trust?.ai_use ?? null,
+    license: input.trust?.license ?? null,
+  };
+
   const fields = {
     category: input.category,
     cross_lists: crossLists,
@@ -85,10 +93,13 @@ export async function submitPaper(input: SubmitInput): Promise<SubmitResult> {
     abstract: input.abstract.trim(),
     sections: input.sections,
     macros,
+    ...trust,
   };
 
   let paperId: string;
   if (input.mode === "new") {
+    const bad = trustError(trust, null);
+    if (bad) return { ok: false, error: bad };
     const { data, error } = await supabase
       .from("papers")
       .insert({ slug, owner: user.id, ...fields })
@@ -100,9 +111,11 @@ export async function submitPaper(input: SubmitInput): Promise<SubmitResult> {
     }
     paperId = data.id;
   } else {
-    const { data: paper } = await supabase.from("papers").select("id, owner").eq("slug", slug).maybeSingle();
+    const { data: paper } = await supabase.from("papers").select("id, owner, review_level, ai_use, license").eq("slug", slug).maybeSingle();
     if (!paper) return { ok: false, error: `原稿 ${slug} がない.` };
     if (paper.owner !== user.id) return { ok: false, error: "この原稿を改訂できるのは投稿者だけである." };
+    const bad = trustError(trust, paper as Trust);
+    if (bad) return { ok: false, error: bad };
     paperId = paper.id;
   }
 

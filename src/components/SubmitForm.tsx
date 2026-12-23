@@ -10,6 +10,7 @@ import { MAIN_EXT, SOURCE_EXT, isTypst, parseSource, storageName, type SourceInf
 import { stampPdf, stampText } from "@/lib/stamp";
 import { getBrowserClient } from "@/lib/supabase/browser";
 import { slugFromFilename } from "@/lib/tex";
+import { AI_USES, LICENSES, REVIEW_LEVELS, trustError, type Trust } from "@/lib/trust";
 
 const splitList = (s: string) =>
   s
@@ -35,6 +36,11 @@ export function SubmitForm(props: Props) {
   const [abstract, setAbstract] = useState(existing?.abstract ?? "");
   const [sections, setSections] = useState<string[]>(existing?.sections ?? []);
   const [macros, setMacros] = useState<Record<string, string>>(existing?.macros ?? {});
+  const [trust, setTrust] = useState<Trust>({
+    review_level: existing?.review_level ?? null,
+    ai_use: existing?.ai_use ?? null,
+    license: existing?.license ?? null,
+  });
   const [note, setNote] = useState("");
   const [pdf, setPdf] = useState<File | null>(null);
   const [main, setMain] = useState<File | null>(null);
@@ -98,6 +104,8 @@ export function SubmitForm(props: Props) {
     if (!category) return setError("分野を選ぶ.");
     if (badCross.length) return setError(`分野 ${badCross.join(", ")} がない.`);
     if (!title.trim()) return setError("タイトルを書く.");
+    const badTrust = trustError(trust, existing);
+    if (badTrust) return setError(badTrust);
     if (mode === "new" && !pdf) return setError("PDF を選ぶ.");
     if (!pdf && (main || extra.length)) return setError("ソースだけを差し替えることはできない. PDF もいっしょに選ぶ.");
     for (const f of [main, ...extra].filter(Boolean) as File[]) {
@@ -165,6 +173,7 @@ export function SubmitForm(props: Props) {
         sections,
         macros,
         note,
+        trust,
         files,
       });
       if (!res.ok) {
@@ -320,11 +329,80 @@ export function SubmitForm(props: Props) {
         )}
       </fieldset>
 
+      <fieldset>
+        <legend>確かさと利用条件</legend>
+        <TrustSelect
+          id="review"
+          label="確認の度合い"
+          options={REVIEW_LEVELS}
+          value={trust.review_level}
+          before={existing?.review_level}
+          onChange={(review_level) => setTrust((t) => ({ ...t, review_level }))}
+          hint="投稿者がどこまで確かめたか. 一覧と原稿のページに出る. 改訂したときは, 新しい版に合わせて直す."
+        />
+        <TrustSelect
+          id="ai"
+          label="AI の利用"
+          options={AI_USES}
+          value={trust.ai_use}
+          before={existing?.ai_use}
+          onChange={(ai_use) => setTrust((t) => ({ ...t, ai_use }))}
+          hint="本文や証明を書くのに生成 AI を使ったか."
+        />
+        <TrustSelect
+          id="license"
+          label="ライセンス"
+          options={LICENSES}
+          value={trust.license}
+          before={existing?.license}
+          onChange={(license) => setTrust((t) => ({ ...t, license }))}
+          hint="ほかの人がこの原稿をどう使えるか. CC のライセンスは, 一度公開すると, すでに受け取った人には取り消せない."
+        />
+        <p className="hint">
+          投稿の前に <Link href="/rules" target="_blank">投稿の決まり</Link> を読む.
+        </p>
+      </fieldset>
+
       {error && <p className="err">{error}</p>}
       {busy && <p className="progress">{busy}</p>}
       <button className="button" type="submit" disabled={!!busy}>
         {mode === "new" ? "投稿する" : pdf ? `v${nextN} を投稿する` : "情報を更新する"}
       </button>
     </form>
+  );
+}
+
+function TrustSelect<K extends string>({
+  id,
+  label,
+  options,
+  value,
+  before,
+  onChange,
+  hint,
+}: {
+  id: string;
+  label: string;
+  options: Record<K, { label: string; hint?: string }>;
+  value: K | null;
+  /** 改訂前の値. 未記入 (null) だった原稿だけ, 未記入のまま送れる. */
+  before: K | null | undefined;
+  onChange: (v: K | null) => void;
+  hint: string;
+}) {
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <select id={id} value={value ?? ""} onChange={(e) => onChange((e.target.value || null) as K | null)}>
+        <option value="">{before === null ? "未記入のまま" : "選ぶ"}</option>
+        {(Object.entries(options) as [K, { label: string; hint?: string }][]).map(([k, o]) => (
+          <option key={k} value={k}>
+            {o.label}
+            {o.hint ? ` (${o.hint})` : ""}
+          </option>
+        ))}
+      </select>
+      <div className="hint">{hint}</div>
+    </div>
   );
 }

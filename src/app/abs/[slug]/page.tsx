@@ -5,10 +5,13 @@ import { Suspense } from "react";
 import { Discussion, type CommentView } from "@/components/Discussion";
 import { MathMarkdown, MathText } from "@/components/Math";
 import { OwnerActions } from "@/components/OwnerActions";
+import { PaperModeration } from "@/components/Moderation";
 import { PaperLike } from "@/components/PaperLike";
+import { ReviewBadge } from "@/components/ReviewBadge";
 import { fmtDate, getCategories, getPaper, latest } from "@/lib/data";
 import { publicFileUrl } from "@/lib/env";
 import { markdownMath } from "@/lib/render";
+import { AI_USES, LICENSES } from "@/lib/trust";
 
 export async function generateMetadata({ params }: PageProps<"/abs/[slug]">): Promise<Metadata> {
   const p = await getPaper((await params).slug);
@@ -20,6 +23,7 @@ async function AbsBody({ params }: Pick<PageProps<"/abs/[slug]">, "params">) {
   const [p, cats] = await Promise.all([getPaper(slug), getCategories()]);
   if (!p) notFound();
   const v = latest(p);
+  const license = p.license && LICENSES[p.license];
   const cat = cats.find((c) => c.code === p.category);
   const comments: CommentView[] = (p.comments ?? []).map((c) => ({
     id: c.id,
@@ -33,6 +37,7 @@ async function AbsBody({ params }: Pick<PageProps<"/abs/[slug]">, "params">) {
     html: c.deleted ? "" : markdownMath(c.body, p.macros),
     resolved: c.resolved,
     deleted: c.deleted,
+    hidden: c.hidden,
     likeCount: c.like_count,
     created: fmtDate(c.created_at, true),
     edited: new Date(c.updated_at).getTime() - new Date(c.created_at).getTime() > 1000,
@@ -109,9 +114,24 @@ async function AbsBody({ params }: Pick<PageProps<"/abs/[slug]">, "params">) {
             <PaperLike paperId={p.id} slug={p.slug} count={p.like_count} />
             <a href="#discussion" className="muted">
               議論 {p.comment_count}
+              {p.open_suggestion_count > 0 && ` (未対応の提案 ${p.open_suggestion_count})`}
             </a>
           </div>
           <OwnerActions owner={p.owner} slug={p.slug} />
+          <h3>確かさと利用条件</h3>
+          <dl className="trust">
+            <dt>確認の度合い</dt>
+            <dd>
+              <ReviewBadge level={p.review_level} />
+            </dd>
+            <dt>AI の利用</dt>
+            <dd>{p.ai_use ? AI_USES[p.ai_use].label : "未記入"}</dd>
+            <dt>ライセンス</dt>
+            <dd>{license ? license.url ? <a href={license.url}>{license.label}</a> : <span title={license.hint}>{license.label}</span> : "未記入"}</dd>
+          </dl>
+          <p className="hint">
+            投稿者の申告による (<Link href="/rules">説明</Link>).
+          </p>
           <h3>投稿履歴</h3>
           <ol className="history">
             {[...p.versions].reverse().map((ver) => (
@@ -156,6 +176,7 @@ async function AbsBody({ params }: Pick<PageProps<"/abs/[slug]">, "params">) {
               PDF (版を指定): <code>/pdf/{p.slug}/v1</code>
             </li>
           </ul>
+          <PaperModeration paperId={p.id} owner={p.owner} />
         </aside>
       </div>
       <Discussion

@@ -35,7 +35,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         )}
         <main className="wrap">{children}</main>
         <footer className="site-footer">
-          <div className="wrap">davixiv · 原稿の著作権は各投稿者にある</div>
+          <div className="wrap">davixiv · 原稿の著作権は各投稿者にある · <Link href="/rules">投稿の決まりと個人情報</Link></div>
         </footer>
       </body>
     </html>

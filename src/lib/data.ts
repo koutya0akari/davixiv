@@ -7,6 +7,7 @@
 import { unstable_cache } from "next/cache";
 import { supabaseConfigured } from "@/lib/env";
 import { createPublicClient } from "@/lib/supabase/public";
+import type { Trust } from "@/lib/trust";
 
 export type Category = {
   code: string;
@@ -31,7 +32,7 @@ export type Version = {
   uploader: { display_name: string } | null;
 };
 
-export type Paper = {
+export type Paper = Trust & {
   id: string;
   slug: string;
   owner: string;
@@ -48,6 +49,8 @@ export type Paper = {
   updated_at: string;
   like_count: number;
   comment_count: number;
+  /** まだ対応済みになっていない改善提案の数. */
+  open_suggestion_count: number;
   owner_profile: { display_name: string } | null;
   versions: Version[];
   /** getPaper だけが読む. */
@@ -64,6 +67,8 @@ export type Comment = {
   body: string;
   resolved: boolean;
   deleted: boolean;
+  /** 管理者が非表示にした. 本文は空で届く. */
+  hidden: boolean;
   like_count: number;
   created_at: string;
   updated_at: string;
@@ -74,7 +79,7 @@ const PAPER_SELECT = `*,
   owner_profile:profiles!papers_owner_fkey(display_name),
   versions(*, uploader:profiles!versions_uploaded_by_fkey(display_name))`;
 
-const COMMENT_SELECT = `comments(id, parent_id, author, kind, version, location, body, resolved, deleted, like_count,
+const COMMENT_SELECT = `comments(id, parent_id, author, kind, version, location, body, resolved, deleted, hidden, like_count,
   created_at, updated_at, author_profile:profiles!comments_author_fkey(display_name))`;
 
 function normalize(p: Paper): Paper {

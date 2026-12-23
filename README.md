@@ -13,11 +13,13 @@
 
 | 場所 | 役割 |
 |---|---|
-| `supabase/migrations/` | 表 (categories, profiles, papers, versions, comments, paper_likes, comment_likes), 権限 (RLS), Storage のバケット, 分野の初期データ |
+| `supabase/migrations/` | 表 (categories, profiles, papers, versions, comments, paper_likes, comment_likes, admins, reports, hidden_comments), 権限 (RLS), Storage のバケット, 分野の初期データ |
 | `src/lib/data.ts` | 公開データの読み取り (`unstable_cache`, タグ `papers`) |
 | `wrangler.jsonc`, `open-next.config.ts` | Cloudflare Workers の設定 (OpenNext) |
 | `src/app/actions.ts` | 投稿・改訂の登録 (サーバーアクション. ログインと所有者を確かめる) |
 | `src/app/discussion-actions.ts`, `src/components/Discussion.tsx` | 議論 (コメントと改善提案) といいね |
+| `src/lib/trust.ts` | 確認の度合い・AI の利用・ライセンスの選択肢 |
+| `src/app/moderation-actions.ts`, `src/app/admin/` | 通報と, 管理者による非表示 |
 | `src/components/SubmitForm.tsx` | 投稿フォーム. PDF とソースはブラウザから Supabase Storage へ直接送る |
 | `src/lib/source.ts` | 拡張子で TeX と Typst を見分けて読む. 置けるファイルの種類もここで決める |
 | `src/lib/tex.ts` | TeX からの情報の読み取り |
@@ -118,6 +120,16 @@ npx supabase@3 db push --remote="$SUPABASE_DB_URL"
 
 サイトのコードは main に入ると自動で公開されるが, データベースは自動では変わらない. 新しい列や表を使うコードは, マイグレーションを適用してから main に入れる.
 
+## 管理者
+
+管理者は, 通報を読み, 原稿とコメントを隠したり戻したりできる (`/admin`). 足すには, 一度サイトにログインしてから, Supabase の SQL Editor で実行する:
+
+```sql
+insert into public.admins (user_id) select id from auth.users where email = '<ログインに使うメールアドレス>';
+```
+
+隠した原稿は一覧, 概要のページ, `/pdf/` の URL, API から消え, 投稿者の管理画面には理由が出る. ファイルは公開バケットに残るので, Storage の URL を直接知っている人は開ける. 完全に消すには, Supabase の Storage からも消す.
+
 ## バックアップ
 
 `.github/workflows/backup.yml` が毎週月曜の未明に, データベースの中身 (ログインのアカウントを含む) と原稿のファイルを, 非公開の R2 バケット `davixiv-backup` に写す. 12 世代 (約 3 か月) 残し, どの世代も使っていないファイルは消す. 消された原稿も, それまではバックアップに残る.
@@ -158,10 +170,10 @@ node --env-file=.env.local scripts/restore-files.ts backup/files.txt backup/file
 
 ```sh
 node --env-file=.env.local scripts/upload.ts --owner you@gmail.com --category math.AG \
-     --cross math.AT,math.CT "../Algebraic Geometry/animated_flat_cotangent.tex"
+     --cross math.AT,math.CT --review read --ai mostly --license cc-by-4.0 "../Algebraic Geometry/animated_flat_cotangent.tex"
 ```
 
-同じスラッグの原稿がすでにあれば次の版 (v2, v3, ...) として登録する. そのとき指定しなかった著者・タグ・分野・副分野は今のまま残る (空にするなら `--tags ""` のように書く). `.typ` も同じように渡せる. PDF はソースと同じ名前のものを使う (別なら 2 番目の引数で渡す).
+`--review` (確認の度合い), `--ai` (AI の利用), `--license` は新しい原稿では必須で, 選べる値は `src/lib/trust.ts` にある. 同じスラッグの原稿がすでにあれば次の版 (v2, v3, ...) として登録する. そのとき指定しなかった著者・タグ・分野・副分野などは今のまま残る (空にするなら `--tags ""` のように書く). `.typ` も同じように渡せる. PDF はソースと同じ名前のものを使う (別なら 2 番目の引数で渡す).
 
 ## 制限
 

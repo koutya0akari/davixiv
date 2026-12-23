@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { MathText } from "@/components/Math";
+import { ReviewBadge } from "@/components/ReviewBadge";
 import { fmtDate, latest, type Paper } from "@/lib/data";
 
 export function PaperEntry({ paper: p, crossList = false }: { paper: Paper; crossList?: boolean }) {
@@ -42,10 +43,12 @@ export function PaperEntry({ paper: p, crossList = false }: { paper: Paper; cros
           <>
             {" "}
             · <Link href={`/abs/${p.slug}#discussion`}>議論 {p.comment_count}</Link>
+            {p.open_suggestion_count > 0 && ` (未対応の提案 ${p.open_suggestion_count})`}
           </>
         )}
       </div>
       <div className="entry-cats">
+        <ReviewBadge level={p.review_level} inList />
         {[p.category, ...p.cross_lists].map((c) => (
           <Link key={c} className="cat" href={`/list/${c}`}>
             {c}

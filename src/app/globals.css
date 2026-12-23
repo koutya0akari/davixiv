@@ -222,3 +222,15 @@ span.like.small { cursor: default; }
 .withdraw-list { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .history li.withdrawn > b { text-decoration: line-through; color: var(--muted); }
 .badge.withdrawn { color: var(--danger); border-color: var(--danger); }
+
+/* 確かさと利用条件, 通報 */
+.badge.review-unread { color: var(--warn); border-color: var(--warn); background: var(--warn-bg); }
+.badge.review-read, .badge.review-proofs { color: var(--accent); border-color: var(--accent); }
+.badge.review-proofs { background: var(--accent-soft); }
+.entry-cats .badge { align-self: center; }
+.trust { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 0; font-size: 0.9rem; }
+.trust dt { color: var(--muted); }
+.trust dd { margin: 0; }
+.trust + .hint { font-size: 0.8rem; color: var(--muted); margin: 4px 0 0; }
+.moderation { margin-top: 20px; font-size: 0.85rem; display: flex; gap: 6px 16px; flex-wrap: wrap; }
+.quote { flex-basis: 100%; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.9rem; }
