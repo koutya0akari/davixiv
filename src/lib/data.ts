@@ -87,6 +87,10 @@ function normalize(p: Paper): Paper {
   };
 }
 
+// ビルド中に読んだ結果は, 公開後の読み取りでは使わない (鍵を分ける). ビルドから公開までの間の投稿や削除は
+// 古い方のキャッシュしか破棄しないので, 使い回すと新しい方に反映されないまま残る.
+const PHASE = process.env.NEXT_PHASE === "phase-production-build" ? "build" : "run";
+
 const DAY = 60 * 60 * 24;
 const HOUR = 60 * 60;
 
@@ -104,7 +108,7 @@ async function loadCategories(): Promise<Category[]> {
 }
 
 /** すべての原稿 (更新の新しい順). */
-export const getPapers = unstable_cache(loadPapers, ["papers"], { tags: ["papers"], revalidate: HOUR });
+export const getPapers = unstable_cache(loadPapers, ["papers", PHASE], { tags: ["papers"], revalidate: HOUR });
 
 async function loadPapers(): Promise<Paper[]> {
   if (!supabaseConfigured) return [];

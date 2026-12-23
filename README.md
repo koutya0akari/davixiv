@@ -13,10 +13,11 @@
 
 | 場所 | 役割 |
 |---|---|
-| `supabase/schema.sql` | 表 (categories, profiles, papers, versions), 権限 (RLS), Storage のバケット, 分野の初期データ |
+| `supabase/schema.sql` | 表 (categories, profiles, papers, versions, comments, paper_likes, comment_likes), 権限 (RLS), Storage のバケット, 分野の初期データ |
 | `src/lib/data.ts` | 公開データの読み取り (`unstable_cache`, タグ `papers`) |
 | `wrangler.jsonc`, `open-next.config.ts` | Cloudflare Workers の設定 (OpenNext) |
 | `src/app/actions.ts` | 投稿・改訂の登録 (サーバーアクション. ログインと所有者を確かめる) |
+| `src/app/discussion-actions.ts`, `src/components/Discussion.tsx` | 議論 (コメントと改善提案) といいね |
 | `src/components/SubmitForm.tsx` | 投稿フォーム. PDF とソースはブラウザから Supabase Storage へ直接送る |
 | `src/lib/source.ts` | 拡張子で TeX と Typst を見分けて読む. 置けるファイルの種類もここで決める |
 | `src/lib/tex.ts` | TeX からの情報の読み取り |
@@ -96,6 +97,7 @@ GitHub から自動で (Workers Builds): ダッシュボードの Worker `davixi
 
 #### Workers で気をつけること
 
+- トップと `/list` はビルド時にも作る. ビルドから公開までの間に投稿や削除があると, 公開の直後だけ古い一覧が出る. 1 分たった後の閲覧をきっかけに作り直す.
 - `cacheComponents` (`'use cache'`) は使っていない. OpenNext の Workers 版ではまだ正式に動かず, 手元の workerd でも `updateTag` の直後にトップと一覧が 500 になった ([opennextjs-cloudflare#1318](https://github.com/opennextjs/opennextjs-cloudflare/pull/1318), [#1464](https://github.com/opennextjs/opennextjs-cloudflare/issues/1464)). 正式に対応したら戻せる.
 - `src/proxy.ts` (Node.js の proxy) は OpenNext では「試験的」扱い. ビルドと手元の確認では動いた.
 
@@ -108,7 +110,7 @@ node --env-file=.env.local scripts/upload.ts --owner you@gmail.com --category ma
      --cross math.AT,math.CT "../Algebraic Geometry/animated_flat_cotangent.tex"
 ```
 
-同じスラッグの原稿がすでにあれば次の版 (v2, v3, ...) として登録する. `.typ` も同じように渡せる. PDF はソースと同じ名前のものを使う (別なら 2 番目の引数で渡す).
+同じスラッグの原稿がすでにあれば次の版 (v2, v3, ...) として登録する. そのとき指定しなかった著者・タグ・分野・副分野は今のまま残る (空にするなら `--tags ""` のように書く). `.typ` も同じように渡せる. PDF はソースと同じ名前のものを使う (別なら 2 番目の引数で渡す).
 
 ## 制限
 
@@ -116,4 +118,4 @@ node --env-file=.env.local scripts/upload.ts --owner you@gmail.com --category ma
 - 1 人が置けるファイルは合計 200MB まで (`supabase/schema.sql` の `papers_storage_quota` で変える).
 - 大きさの上限 (著者 100 人, タグ 50 個, 副分野 10 個, 目次 500 項目, ソース 50 個など) は `schema.sql` の check 制約と `src/app/actions.ts` の `LIMITS` の両方にある. 変えるときは両方を直す.
 - 原稿のソースとして置けるのは `.tex .typ .bib .bbl .sty .cls .bst .yml .yaml .csl .txt`. 画像は置けない.
-- コメント (議論) 機能はまだない. 原稿ごとの ID (`papers.id`, `slug`) は安定しているので, 後から表を足して付けられる.
+- コメントが付いても投稿者への通知はない.

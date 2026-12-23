@@ -3,6 +3,10 @@ import { Filter } from "@/components/Filter";
 import { PaperList } from "@/components/PaperEntry";
 import { getCategories, getPapers } from "@/lib/data";
 
+// ビルド時に作ったページには, ビルドから公開までの間の投稿や削除が入らない. 1 分たてば最初の閲覧をきっかけに作り直す.
+// ふだんの投稿や削除は updateTag("papers") ですぐに反映される.
+export const revalidate = 60;
+
 export default async function Home() {
   const [cats, papers] = await Promise.all([getCategories(), getPapers()]);
   const count = new Map<string, number>();

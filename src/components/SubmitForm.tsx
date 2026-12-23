@@ -106,6 +106,8 @@ export function SubmitForm(props: Props) {
     }
 
     let files: SubmitInput["files"] = null;
+    // 登録されなかったときに消すファイル (残すと利用者の容量の枠を使い続ける).
+    let unused: string[] = [];
     try {
       if (pdf) {
         const supabase = getBrowserClient();
@@ -131,6 +133,7 @@ export function SubmitForm(props: Props) {
           .from(BUCKET)
           .upload(pdfPath, new Blob([stamped.bytes as BlobPart], { type: "application/pdf" }), { contentType: "application/pdf" });
         if (up.error) throw new Error(`PDF をアップロードできない: ${up.error.message}`);
+        unused.push(pdfPath);
         const sourcePaths: string[] = [];
         for (const f of [main, ...extra].filter(Boolean) as File[]) {
           setBusy(`${f.name} をアップロードしています…`);
@@ -141,10 +144,14 @@ export function SubmitForm(props: Props) {
           const r = await supabase.storage.from(BUCKET).upload(path, body, { contentType: "text/plain;charset=utf-8" });
           if (r.error) throw new Error(`${f.name} をアップロードできない: ${r.error.message}`);
           sourcePaths.push(path);
+          unused.push(path);
         }
         files = { n, pdfPath, sourcePaths, pages: stamped.pages };
       }
       setBusy("登録しています…");
+      // 応答が届かなかったときは登録されたかわからないので, 登録されなかったと返ってきたときだけ消す.
+      const uploaded = unused;
+      unused = [];
       const res = await submitPaper({
         mode,
         slug,
@@ -160,9 +167,14 @@ export function SubmitForm(props: Props) {
         note,
         files,
       });
-      if (!res.ok) throw new Error(res.error);
+      if (!res.ok) {
+        if (!res.registered) unused = uploaded;
+        throw new Error(res.error);
+      }
       router.push(`/abs/${res.slug}`);
     } catch (err) {
+      // 消せなくても, 元の失敗の理由を見せる.
+      if (unused.length) await getBrowserClient().storage.from(BUCKET).remove(unused).catch(() => {});
       setError(err instanceof Error ? err.message : String(err));
       setBusy(null);
     }
