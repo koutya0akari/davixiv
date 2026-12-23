@@ -141,12 +141,13 @@ npx supabase@3 db push --remote="$SUPABASE_DB_URL"
 export AWS_ENDPOINT_URL=https://<アカウント ID>.r2.cloudflarestorage.com AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_DEFAULT_REGION=auto
 aws s3 ls s3://davixiv-backup/db/                                  # 世代の一覧
 aws s3 cp s3://davixiv-backup/db/<日時>/data.sql.gz backup/ && gunzip backup/data.sql.gz
+aws s3 cp s3://davixiv-backup/db/<日時>/files.txt backup/
 aws s3 cp --recursive s3://davixiv-backup/files/ backup/files/
 
 export NEW_DB_URL='<新しいプロジェクトの Session pooler の接続文字列>'
 npx supabase@3 db push --remote="$NEW_DB_URL"                      # 表と権限を作る
 psql "$NEW_DB_URL" -v data=backup/data.sql -f scripts/restore.sql  # 中身を戻す
-node --env-file=.env.local scripts/restore-files.ts backup/files   # .env.local は新しいプロジェクトのもの
+node --env-file=.env.local scripts/restore-files.ts backup/files.txt backup/files   # .env.local は新しいプロジェクトのもの
 ```
 
 そのあと「Google ログイン」の設定を新しいプロジェクトでも行い, Cloudflare のビルド時の変数を新しい接続先に変えて deploy する. 済んだら手元の `backup/` を消す.
