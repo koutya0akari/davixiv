@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { supabaseConfigured } from "@/lib/env";
 import { getBrowserClient } from "@/lib/supabase/browser";
@@ -11,7 +11,6 @@ type State = { status: "loading" } | { status: "out" } | { status: "in"; name: s
 export function UserMenu() {
   const [state, setState] = useState<State>(supabaseConfigured ? { status: "loading" } : { status: "out" });
   const [unread, setUnread] = useState(0);
-  const router = useRouter();
   const pathname = usePathname();
   const loggedIn = state.status === "in";
 
@@ -57,7 +56,8 @@ export function UserMenu() {
         className="linklike"
         onClick={async () => {
           await getBrowserClient().auth.signOut();
-          router.refresh();
+          // 通知や管理画面など, 本人にだけ見えるものが画面に残らないよう, ページごと読み直す.
+          window.location.reload();
         }}
       >
         ログアウト
