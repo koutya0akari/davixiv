@@ -27,7 +27,7 @@ export type SubmitResult = { ok: true; slug: string; n: number | null } | { ok: 
 
 const clean = (xs: string[]) => [...new Set(xs.map((x) => x.trim()).filter(Boolean))];
 
-// 大きさの上限 (supabase/schema.sql の check 制約と合わせる).
+// 大きさの上限 (supabase/migrations の check 制約と合わせる).
 const LIMITS = { authors: 100, tags: 50, crossLists: 10, sections: 500, sectionsChars: 50000, macrosChars: 100000, sources: 50 };
 
 export async function submitPaper(input: SubmitInput): Promise<SubmitResult> {

@@ -4,7 +4,7 @@
 
 - 閲覧はログイン不要. 投稿は Google でログインした人なら誰でもできる.
 - 原稿ごとに概要のページ `/abs/<スラッグ>` と PDF の URL `/pdf/<スラッグ>` (最新版), `/pdf/<スラッグ>/v2` (版を指定) がある.
-- 分野は arXiv の math.* と math-ph (`supabase/schema.sql` の末尾).
+- 分野は arXiv の math.* と math-ph (最初のマイグレーションの末尾).
 - 投稿時に TeX からタイトル・概要 (abstract 環境か `\section*{概要}`)・目次・数式マクロを読み取る. 概要と見出しの数式は KaTeX で描画し, 原稿の `\newcommand` が使える.
 - Typst の原稿 (`.typ`) からも同じ項目を読み取る. 数式 (`#let` の定義も含む) は投稿するときに TeX に変換するので, データベースと表示は TeX の原稿と同じである. PDF は手元で書き出したものを置く.
 - PDF の 1 ページ目の左余白に `davixiv:<スラッグ>v<版> [分野] 日付` を印字してから保存する.
@@ -13,7 +13,7 @@
 
 | 場所 | 役割 |
 |---|---|
-| `supabase/schema.sql` | 表 (categories, profiles, papers, versions, comments, paper_likes, comment_likes), 権限 (RLS), Storage のバケット, 分野の初期データ |
+| `supabase/migrations/` | 表 (categories, profiles, papers, versions, comments, paper_likes, comment_likes), 権限 (RLS), Storage のバケット, 分野の初期データ |
 | `src/lib/data.ts` | 公開データの読み取り (`unstable_cache`, タグ `papers`) |
 | `wrangler.jsonc`, `open-next.config.ts` | Cloudflare Workers の設定 (OpenNext) |
 | `src/app/actions.ts` | 投稿・改訂の登録 (サーバーアクション. ログインと所有者を確かめる) |
@@ -23,7 +23,8 @@
 | `src/lib/tex.ts` | TeX からの情報の読み取り |
 | `src/lib/typst.ts` | Typst からの情報の読み取り |
 | `src/lib/typst-math.ts`, `src/lib/typst-symbols.ts` | Typst の数式から TeX への変換と, 記号の対応表 (Typst 0.14) |
-| `tests/` | Typst の読み取りのテスト (`npm test`) |
+| `tests/` | Typst の読み取りと, データベースの権限のテスト (`npm test`) |
+| `.github/workflows/` | PR ごとの検査 (`ci.yml`) と, 週 1 回のバックアップ (`backup.yml`) |
 | `src/lib/stamp.ts` | PDF への版の印字 |
 | `scripts/upload.ts` | 手元の原稿をコマンドで登録する |
 
@@ -34,7 +35,7 @@
 ### 1. Supabase
 
 1. https://supabase.com でプロジェクトを作る.
-2. SQL Editor に `supabase/schema.sql` の全文を貼って実行する (何度実行してもよい. `schema.sql` を更新したら, 既存のプロジェクトでももう一度実行する).
+2. 下の「データベースを変える」のとおりに `supabase/migrations/` を適用する.
 3. Project Settings > API (API Keys) から Project URL と publishable key を `.env.local` に書く (`.env.example` を写す).
 
 ### 2. Google ログイン
@@ -101,6 +102,55 @@ GitHub から自動で (Workers Builds): ダッシュボードの Worker `davixi
 - `cacheComponents` (`'use cache'`) は使っていない. OpenNext の Workers 版ではまだ正式に動かず, 手元の workerd でも `updateTag` の直後にトップと一覧が 500 になった ([opennextjs-cloudflare#1318](https://github.com/opennextjs/opennextjs-cloudflare/pull/1318), [#1464](https://github.com/opennextjs/opennextjs-cloudflare/issues/1464)). 正式に対応したら戻せる.
 - `src/proxy.ts` (Node.js の proxy) は OpenNext では「試験的」扱い. ビルドと手元の確認では動いた.
 
+## データベースを変える
+
+表や権限の変更は `supabase/migrations/` に `<年月日時分秒>_<名前>.sql` という名前の新しいファイルで足す. main にあるファイルは書き換えない (一度適用したファイルは二度と流れない. CI でも確かめている).
+
+適用するには, Supabase の画面上部の Connect から **Session pooler** の接続文字列を写し, `[YOUR-PASSWORD]` をデータベースのパスワードに置き換えて:
+
+```sh
+export SUPABASE_DB_URL='postgresql://postgres.<プロジェクト>:<パスワード>@<ホスト>:5432/postgres'
+npx supabase@3 db push --remote="$SUPABASE_DB_URL" --dry-run   # 何が適用されるかを見る
+npx supabase@3 db push --remote="$SUPABASE_DB_URL"
+```
+
+どこまで適用したかはデータベースに記録される. SQL Editor に貼って実行すると記録が残らないので, 使わない.
+
+サイトのコードは main に入ると自動で公開されるが, データベースは自動では変わらない. 新しい列や表を使うコードは, マイグレーションを適用してから main に入れる.
+
+## バックアップ
+
+`.github/workflows/backup.yml` が毎週月曜の未明に, データベースの中身 (ログインのアカウントを含む) と原稿のファイルを, 非公開の R2 バケット `davixiv-backup` に写す. 12 世代 (約 3 か月) 残し, どの世代も使っていないファイルは消す. 消された原稿も, それまではバックアップに残る.
+
+### 初めの設定
+
+1. `npx wrangler r2 bucket create davixiv-backup` (公開の設定はしない. 利用者のメールアドレスが入る).
+2. Cloudflare の R2 > API トークンの管理 で, `davixiv-backup` だけを読み書きできるトークンを作る.
+3. GitHub の Settings > Secrets and variables > Actions に入れる.
+   - Secrets: `SUPABASE_DB_URL` (上の Session pooler の接続文字列), `R2_BACKUP_ACCESS_KEY_ID`, `R2_BACKUP_SECRET_ACCESS_KEY`
+   - Variables: `SUPABASE_URL` (Project URL), `CLOUDFLARE_ACCOUNT_ID`
+4. Actions > バックアップ > Run workflow で一度動かして, 成功するか確かめる.
+
+失敗すると GitHub からメールが届く. 公開リポジトリでは, 60 日間コミットなどの動きがないと定期実行が止まる. そのときは Actions の画面で有効に戻す.
+
+### バックアップから戻す
+
+新しい Supabase プロジェクトに戻す. 使っているプロジェクトには流さない (中身を消してから入れる). `psql` と `aws` (AWS CLI) が要る.
+
+```sh
+export AWS_ENDPOINT_URL=https://<アカウント ID>.r2.cloudflarestorage.com AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_DEFAULT_REGION=auto
+aws s3 ls s3://davixiv-backup/db/                                  # 世代の一覧
+aws s3 cp s3://davixiv-backup/db/<日時>/data.sql.gz backup/ && gunzip backup/data.sql.gz
+aws s3 cp --recursive s3://davixiv-backup/files/ backup/files/
+
+export NEW_DB_URL='<新しいプロジェクトの Session pooler の接続文字列>'
+npx supabase@3 db push --remote="$NEW_DB_URL"                      # 表と権限を作る
+psql "$NEW_DB_URL" -v data=backup/data.sql -f scripts/restore.sql  # 中身を戻す
+node --env-file=.env.local scripts/restore-files.ts backup/files   # .env.local は新しいプロジェクトのもの
+```
+
+そのあと「Google ログイン」の設定を新しいプロジェクトでも行い, Cloudflare のビルド時の変数を新しい接続先に変えて deploy する. 済んだら手元の `backup/` を消す.
+
 ## 手元の原稿をコマンドで登録する
 
 一度サイトにログインしてアカウントを作ってから:
@@ -115,7 +165,7 @@ node --env-file=.env.local scripts/upload.ts --owner you@gmail.com --category ma
 ## 制限
 
 - Supabase の無料枠: Storage 1GB, 1 ファイル 50MB. 7 日間アクセスがないとプロジェクトが一時停止する.
-- 1 人が置けるファイルは合計 200MB まで (`supabase/schema.sql` の `papers_storage_quota` で変える).
-- 大きさの上限 (著者 100 人, タグ 50 個, 副分野 10 個, 目次 500 項目, ソース 50 個など) は `schema.sql` の check 制約と `src/app/actions.ts` の `LIMITS` の両方にある. 変えるときは両方を直す.
+- 1 人が置けるファイルは合計 200MB まで (マイグレーションの `papers_storage_quota` で決めている).
+- 大きさの上限 (著者 100 人, タグ 50 個, 副分野 10 個, 目次 500 項目, ソース 50 個など) はマイグレーションの check 制約と `src/app/actions.ts` の `LIMITS` の両方にある. 変えるときは両方を直す.
 - 原稿のソースとして置けるのは `.tex .typ .bib .bbl .sty .cls .bst .yml .yaml .csl .txt`. 画像は置けない.
 - コメントが付いても投稿者への通知はない.
