@@ -6,7 +6,7 @@ import { submitPaper, type SubmitInput } from "@/app/actions";
 import type { Category, Paper } from "@/lib/data";
 import { BUCKET, SLUG_RE, supabaseConfigured } from "@/lib/env";
 import { markdownMath } from "@/lib/render";
-import { MAIN_EXT, SOURCE_EXT, isTypst, parseSource, type SourceInfo } from "@/lib/source";
+import { MAIN_EXT, SOURCE_EXT, isTypst, parseSource, storageName, type SourceInfo } from "@/lib/source";
 import { stampPdf, stampText } from "@/lib/stamp";
 import { getBrowserClient } from "@/lib/supabase/browser";
 import { slugFromFilename } from "@/lib/tex";
@@ -16,13 +16,6 @@ const splitList = (s: string) =>
     .split(/[,、，\n]/)
     .map((x) => x.trim())
     .filter(Boolean);
-
-/** Storage のキーに使える名前にする (日本語などは _ に置き換える). */
-function safeName(name: string, fallback: string): string {
-  const s = name.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._]+/, "");
-  // 「原稿.typ」のように名前がすべて置き換わったときは, 拡張子だけが残る.
-  return s.includes(".") ? s : fallback;
-}
 
 type Props = { categories: Category[]; mode: "new" } | { categories: Category[]; mode: "revise"; paper: Paper };
 
@@ -131,7 +124,8 @@ export function SubmitForm(props: Props) {
         setBusy("PDF に版を印字しています…");
         const stamped = await stampPdf(new Uint8Array(await pdf.arrayBuffer()), stampText(slug, n, category));
         const folder = `${user.id}/${slug}-v${n}-${crypto.randomUUID().slice(0, 8)}`;
-        const pdfPath = `${folder}/${safeName(pdf.name, `${slug}.pdf`)}`;
+        const taken = new Set<string>();
+        const pdfPath = `${folder}/${storageName(pdf.name, taken, slug)}`;
         setBusy("PDF をアップロードしています…");
         const up = await supabase.storage
           .from(BUCKET)
@@ -140,7 +134,7 @@ export function SubmitForm(props: Props) {
         const sourcePaths: string[] = [];
         for (const f of [main, ...extra].filter(Boolean) as File[]) {
           setBusy(`${f.name} をアップロードしています…`);
-          const path = `${folder}/${safeName(f.name, isTypst(f.name) ? "source.typ" : "source.tex")}`;
+          const path = `${folder}/${storageName(f.name, taken)}`;
           // File をそのまま渡すと contentType の指定は無視され, ブラウザが付けた型 (.tex や .typ は空 → octet-stream) で送られる.
           // バケットが許す text/plain の Blob に包み直す.
           const body = new Blob([await f.arrayBuffer()], { type: "text/plain;charset=utf-8" });

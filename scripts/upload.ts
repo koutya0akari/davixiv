@@ -10,7 +10,7 @@ import { basename, extname } from "node:path";
 import { parseArgs } from "node:util";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
-import { MAIN_EXT, parseSource } from "../src/lib/source.ts";
+import { MAIN_EXT, parseSource, storageName } from "../src/lib/source.ts";
 import { slugFromFilename } from "../src/lib/tex.ts";
 import { stampPdf, stampText } from "../src/lib/stamp.ts";
 
@@ -32,7 +32,6 @@ const fail = (msg: string): never => {
   process.exit(1);
 };
 const list = (s: string | undefined) => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-const safeName = (name: string) => name.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._]+/, "") || "file";
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? fail("NEXT_PUBLIC_SUPABASE_URL がない");
 const key = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY ?? fail("SUPABASE_SECRET_KEY がない");
@@ -64,8 +63,8 @@ const n = existing ? Math.max(0, ...existing.versions.map((v: { n: number }) => 
 
 const stamped = await stampPdf(new Uint8Array(readFileSync(pdfPath)), stampText(slug, n, category));
 const folder = `${ownerId}/${slug}-v${n}-${randomUUID().slice(0, 8)}`;
-const pdfKey = `${folder}/${safeName(basename(pdfPath))}`;
-const sourceKey = `${folder}/${safeName(basename(mainPath))}`;
+const pdfKey = `${folder}/${storageName(basename(pdfPath))}`;
+const sourceKey = `${folder}/${storageName(basename(mainPath))}`;
 for (const [k, body, type] of [
   [pdfKey, stamped.bytes, "application/pdf"],
   [sourceKey, readFileSync(mainPath), "text/plain;charset=utf-8"],

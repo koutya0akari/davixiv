@@ -128,6 +128,13 @@ function convert(s: string, mode: Mode, doc: Doc, depth = 0): string {
       out += reference(m[1], extra, doc);
     } else if (c === "<" && (m = rest(/<[\p{L}\p{N}_:.-]+>/uy))) {
       i += m[0].length;
+    } else if (c === "#" && /^#let\b/.test(s.slice(i, i + 5))) {
+      // この文章の中だけで有効な定義.
+      const end = statementEnd(s, i);
+      const statement = s.slice(i, end);
+      doc = { ...doc, src: statement, contents: new Map(doc.contents), scope: { ...doc.scope, defs: new Map(doc.scope.defs) } };
+      readLets(maskRaw(statement), doc, new Map());
+      i = end;
     } else if (c === "#") {
       const r = codeText(s, i, mode, doc, depth);
       out += r.text;
@@ -248,6 +255,10 @@ function codeText(s: string, i: number, mode: Mode, doc: Doc, depth: number): { 
 function statementEnd(s: string, i: number): number {
   for (let j = i + 1; j < s.length; j++) {
     if (s[j] === "\n" || s[j] === ";") return j + 1;
+    if (s[j] === '"') {
+      const e = skipString(s, j);
+      if (e > 0) j = e - 1;
+    }
     if ("([{".includes(s[j])) {
       const e = balancedEnd(s, j);
       if (e > 0) j = e - 1;
@@ -361,10 +372,28 @@ function contentMarkdown(raw: string, doc: Doc): string | null {
   return text === null ? null : dropEmptyRefs(text).trim();
 }
 
+/** 文書の一番外側にある #let の位置. ほかの関数や定義の [ ] { } の中のものは, その中だけで有効なので含めない. */
+function outerLets(s: string): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < s.length; ) {
+    if (s[i] === "\\") i += 2;
+    else if (s[i] === "$") i = Math.max(mathEnd(s, i), i + 1);
+    else if (s[i] === "#") {
+      const word = /^#(let|set|show|import|include)\b/.exec(s.slice(i, i + 9))?.[1];
+      if (word === "let") out.push(i);
+      i = Math.max(word ? statementEnd(s, i) : skipCode(s, i + 1), i + 1);
+    } else i++;
+  }
+  return out;
+}
+
 /** #let の定義を集める. */
 function readLets(masked: string, doc: Doc, mathNames: Map<string, TypstDef>) {
-  const re = /(?:#|^[ \t]*)let\s+([\p{L}_][\p{L}\p{M}\p{N}_-]*)(\()?/gmu;
-  for (const m of masked.matchAll(re)) {
+  const re = /#let\s+([\p{L}_][\p{L}\p{M}\p{N}_-]*)(\()?/uy;
+  for (const at of outerLets(masked)) {
+    re.lastIndex = at;
+    const m = re.exec(masked);
+    if (!m) continue;
     const name = m[1];
     let i = m.index! + m[0].length;
     let params: string[] | null = [];

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import katex from "katex";
-import { parseSource } from "../src/lib/source.ts";
+import { parseSource, storageName } from "../src/lib/source.ts";
 import { parseTypst } from "../src/lib/typst.ts";
 import { typstMathToTex, type TypstScope } from "../src/lib/typst-math.ts";
 
@@ -113,6 +113,22 @@ test("#let の中の未対応は, その定義を使ったときに知らせる"
   assert.deepEqual(parseTypst(`${lets}#abstract[$x$]`).unsupported, []);
   assert.deepEqual(parseTypst("#let inv = $phantom(x)$\n#let two = $inv + 1$\n#abstract[$two$]").unsupported, ["phantom"]);
   assert.deepEqual(parseTypst("#let ff(x) = $foo(#x)$\n#abstract[$ff(y)$]").unsupported, ["foo"]);
+});
+
+test("[ ] の中の #let は, その中だけで有効", () => {
+  const p = parseTypst("#let cF = $cal(F)$\n#let example = [#let cF = $bb(F)$]\n#block[#let cF = $frak(F)$\n]\n#abstract[$cF$]");
+  assert.equal(p.abstract, "$\\mathcal{F}$");
+  assert.deepEqual(p.macros, { "\\cF": "\\mathcal{F}" });
+  const q = parseTypst("#let cF = $cal(F)$\n#abstract[#let cF = $bb(F)$\n$cF$]\n= $cF$");
+  assert.equal(q.abstract, "$\\mathbb{F}$");
+  assert.deepEqual(q.sections, ["$\\mathcal{F}$"]);
+  assert.equal(parseTypst('#let a = "["\n#let cF = $cal(F)$\n#abstract[$cF$]').abstract, "$\\mathcal{F}$");
+});
+
+test("保存する名前は拡張子を保ち, 重ならない", () => {
+  const taken = new Set<string>();
+  const names = ["原稿.pdf", "原稿.tex", "文献.bib", "定義.tex", "my paper.v2.typ", "../a.sty"];
+  assert.deepEqual(names.map((n) => storageName(n, taken)), ["source.pdf", "source.tex", "source.bib", "source-2.tex", "my_paper.v2.typ", "a.sty"]);
 });
 
 test("別の .typ の #let を使う", () => {
