@@ -8,7 +8,7 @@ import { getBrowserClient } from "@/lib/supabase/browser";
 /** 原稿全体の削除の確認. スラッグを打ち込ませて, 取り違えて消すのを防ぐ. */
 export function confirmPaperDeletion(slug: string): boolean {
   const typed = window.prompt(
-    `原稿 ${slug} を, すべての版・PDF・TeX・コメント・いいねごと削除する. 元には戻せない.\n確認のため, スラッグ ${slug} を入力する.`,
+    `原稿 ${slug} を, すべての版・PDF・ソース・コメント・いいねごと削除する. 元には戻せない.\n確認のため, スラッグ ${slug} を入力する.`,
   );
   if (typed === null) return false;
   if (typed.trim() !== slug) {
@@ -59,7 +59,7 @@ export function DangerZone({ owner, slug, versions }: { owner: string; slug: str
           <div>
             <strong>過去の版を取り下げる</strong>
             <p className="hint">
-              PDF と TeX を消し, 投稿履歴には「取り下げ」として番号を残す. 番号は詰めないので, 印字した版番号やリンクとずれない.
+              PDF とソース を消し, 投稿履歴には「取り下げ」として番号を残す. 番号は詰めないので, 印字した版番号やリンクとずれない.
               読める版が 1 つは残るようにする.
             </p>
             <ul className="withdraw-list">
@@ -70,7 +70,7 @@ export function DangerZone({ owner, slug, versions }: { owner: string; slug: str
                     disabled={pending}
                     onClick={() => {
                       const reason = window.prompt(
-                        `v${v.n} を取り下げる. PDF と TeX が消え, 元には戻せない.\n取り下げの理由 (履歴に表示される. 空でもよい):`,
+                        `v${v.n} を取り下げる. PDF とソース が消え, 元には戻せない.\n取り下げの理由 (履歴に表示される. 空でもよい):`,
                         "",
                       );
                       if (reason === null) return;
@@ -121,7 +121,7 @@ export function DangerZone({ owner, slug, versions }: { owner: string; slug: str
       <div className="danger-row">
         <div>
           <strong>原稿を削除</strong>
-          <p className="hint">すべての版の PDF と TeX, コメント, いいねが消える. スラッグ {slug} はまた使えるようになる.</p>
+          <p className="hint">すべての版の PDF とソース, コメント, いいねが消える. スラッグ {slug} はまた使えるようになる.</p>
         </div>
         <button
           className="button danger"

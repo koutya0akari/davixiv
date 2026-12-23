@@ -1,16 +1,15 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { submitPaper, type SubmitInput } from "@/app/actions";
 import type { Category, Paper } from "@/lib/data";
 import { BUCKET, SLUG_RE, supabaseConfigured } from "@/lib/env";
 import { markdownMath } from "@/lib/render";
+import { MAIN_EXT, SOURCE_EXT, isTypst, parseSource, type SourceInfo } from "@/lib/source";
 import { stampPdf, stampText } from "@/lib/stamp";
 import { getBrowserClient } from "@/lib/supabase/browser";
-import { parseTex, slugFromFilename } from "@/lib/tex";
-
-const SOURCE_EXT = [".tex", ".bib", ".bbl", ".sty", ".cls", ".bst", ".txt"];
+import { slugFromFilename } from "@/lib/tex";
 
 const splitList = (s: string) =>
   s
@@ -21,7 +20,8 @@ const splitList = (s: string) =>
 /** Storage のキーに使える名前にする (日本語などは _ に置き換える). */
 function safeName(name: string, fallback: string): string {
   const s = name.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._]+/, "");
-  return s && s !== "_" ? s : fallback;
+  // 「原稿.typ」のように名前がすべて置き換わったときは, 拡張子だけが残る.
+  return s.includes(".") ? s : fallback;
 }
 
 type Props = { categories: Category[]; mode: "new" } | { categories: Category[]; mode: "revise"; paper: Paper };
@@ -44,9 +44,12 @@ export function SubmitForm(props: Props) {
   const [macros, setMacros] = useState<Record<string, string>>(existing?.macros ?? {});
   const [note, setNote] = useState("");
   const [pdf, setPdf] = useState<File | null>(null);
-  const [tex, setTex] = useState<File | null>(null);
+  const [main, setMain] = useState<File | null>(null);
   const [extra, setExtra] = useState<File[]>([]);
-  const [texMsg, setTexMsg] = useState<string | null>(null);
+  const [read, setRead] = useState<SourceInfo | null>(null);
+  /** 最後にソースから入れた値. 手で直していなければ, 読み直したときに入れ替える. */
+  const filled = useRef<{ title?: string | null; subtitle?: string | null; abstract?: string | null }>({});
+  const reading = useRef(0);
   const [preview, setPreview] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -68,20 +71,30 @@ export function SubmitForm(props: Props) {
   const badCross = splitList(cross).filter((c) => !codes.has(c));
   const nextN = existing ? (existing.versions.at(-1)?.n ?? 0) + 1 : 1;
 
-  async function onTex(file: File | null) {
-    setTex(file);
-    setTexMsg(null);
-    if (!file) return;
-    const info = parseTex(await file.text());
-    if (info.title) setTitle((t) => (mode === "new" && !t ? info.title! : t));
-    if (info.subtitle) setSubtitle((t) => (mode === "new" && !t ? info.subtitle! : t));
-    if (info.abstract) setAbstract((a) => a || info.abstract!);
-    if (mode === "new") setSlug((s) => s || slugFromFilename(file.name));
+  async function readSource(file: File | null, others: File[]) {
+    const turn = ++reading.current;
+    if (!file) return setRead(null);
+    const typ = isTypst(file.name) ? others.filter((f) => isTypst(f.name)) : [];
+    const [text, ...rest] = await Promise.all([file, ...typ].map((f) => f.text()));
+    if (turn !== reading.current) return; // 読んでいる間に別のファイルが選ばれた.
+    const info = parseSource(file.name, text, rest);
+    const prev = filled.current;
+    if (mode === "new") {
+      if (info.title) setTitle((t) => (!t || t === prev.title ? info.title! : t));
+      if (info.subtitle) setSubtitle((t) => (!t || t === prev.subtitle ? info.subtitle! : t));
+      setSlug((s) => s || slugFromFilename(file.name));
+    }
+    if (info.abstract) setAbstract((a) => (!a || a === prev.abstract ? info.abstract! : a));
+    filled.current = { title: info.title, subtitle: info.subtitle, abstract: info.abstract };
     setSections(info.sections);
     setMacros(info.macros);
-    setTexMsg(
-      `TeX から読み取った: タイトル${info.title ? "あり" : "なし"}, 節 ${info.sections.length} 個, マクロ ${Object.keys(info.macros).length} 個`,
-    );
+    setRead(info);
+  }
+
+  function onExtra(files: File[]) {
+    setExtra(files);
+    // Typst の #let は別の .typ に分けて書かれることが多いので, 合わせて読み直す.
+    if (main && isTypst(main.name)) readSource(main, files);
   }
 
   async function onSubmit(e: React.FormEvent) {
@@ -93,8 +106,8 @@ export function SubmitForm(props: Props) {
     if (badCross.length) return setError(`分野 ${badCross.join(", ")} がない.`);
     if (!title.trim()) return setError("タイトルを書く.");
     if (mode === "new" && !pdf) return setError("PDF を選ぶ.");
-    if (!pdf && (tex || extra.length)) return setError("ソースだけを差し替えることはできない. PDF もいっしょに選ぶ.");
-    for (const f of [tex, ...extra].filter(Boolean) as File[]) {
+    if (!pdf && (main || extra.length)) return setError("ソースだけを差し替えることはできない. PDF もいっしょに選ぶ.");
+    for (const f of [main, ...extra].filter(Boolean) as File[]) {
       if (!SOURCE_EXT.some((x) => f.name.toLowerCase().endsWith(x)))
         return setError(`${f.name}: ソースとして置けるのは ${SOURCE_EXT.join(" ")} だけである.`);
     }
@@ -125,10 +138,10 @@ export function SubmitForm(props: Props) {
           .upload(pdfPath, new Blob([stamped.bytes as BlobPart], { type: "application/pdf" }), { contentType: "application/pdf" });
         if (up.error) throw new Error(`PDF をアップロードできない: ${up.error.message}`);
         const sourcePaths: string[] = [];
-        for (const f of [tex, ...extra].filter(Boolean) as File[]) {
+        for (const f of [main, ...extra].filter(Boolean) as File[]) {
           setBusy(`${f.name} をアップロードしています…`);
-          const path = `${folder}/${safeName(f.name, "source.tex")}`;
-          // File をそのまま渡すと contentType の指定は無視され, ブラウザが付けた型 (.tex は空 → octet-stream) で送られる.
+          const path = `${folder}/${safeName(f.name, isTypst(f.name) ? "source.typ" : "source.tex")}`;
+          // File をそのまま渡すと contentType の指定は無視され, ブラウザが付けた型 (.tex や .typ は空 → octet-stream) で送られる.
           // バケットが許す text/plain の Blob に包み直す.
           const body = new Blob([await f.arrayBuffer()], { type: "text/plain;charset=utf-8" });
           const r = await supabase.storage.from(BUCKET).upload(path, body, { contentType: "text/plain;charset=utf-8" });
@@ -176,10 +189,31 @@ export function SubmitForm(props: Props) {
       <fieldset>
         <legend>{mode === "new" ? "ファイル" : `新しい版 (v${nextN}) のファイル`}</legend>
         <div className="field">
-          <label htmlFor="tex">TeX ソース (主ファイル)</label>
-          <input id="tex" type="file" accept=".tex" onChange={(e) => onTex(e.target.files?.[0] ?? null)} />
+          <label htmlFor="main">TeX か Typst のソース (主ファイル)</label>
+          <input
+            id="main"
+            type="file"
+            accept={MAIN_EXT.join(",")}
+            onChange={(e) => {
+              const file = e.target.files?.[0] ?? null;
+              setMain(file);
+              readSource(file, extra);
+            }}
+          />
           <div className="hint">選ぶとタイトル・概要・目次・数式マクロを読み取ってフォームに入れる.</div>
-          {texMsg && <div className="ok">{texMsg}</div>}
+          {read && (
+            <div className="ok">
+              {read.kind} から読み取った: タイトル{read.title ? "あり" : "なし"}, 概要{read.abstract ? "あり" : "なし"}, 節 {read.sections.length} 個, マクロ{" "}
+              {Object.keys(read.macros).length} 個
+            </div>
+          )}
+          {read && read.unsupported.length > 0 && (
+            <div className="err">
+              TeX の数式に変換できない名前がある: {read.unsupported.slice(0, 10).join(", ")}
+              {read.unsupported.length > 10 && " など"}. 別の .typ で定義しているなら「そのほかのソース」に加えると読み直す.
+              パッケージのものなら, タイトルと概要を手で直す.
+            </div>
+          )}
         </div>
         <div className="field">
           <label htmlFor="pdf">PDF{mode === "new" ? " (必須)" : ""}</label>
@@ -188,8 +222,8 @@ export function SubmitForm(props: Props) {
         </div>
         <div className="field">
           <label htmlFor="extra">そのほかのソース (任意, 複数可)</label>
-          <input id="extra" type="file" multiple accept={SOURCE_EXT.join(",")} onChange={(e) => setExtra([...(e.target.files ?? [])])} />
-          <div className="hint">.bib, .sty など. 画像は置けない.</div>
+          <input id="extra" type="file" multiple accept={SOURCE_EXT.join(",")} onChange={(e) => onExtra([...(e.target.files ?? [])])} />
+          <div className="hint">.bib, .sty, 主ファイルから読み込む .typ など. 画像は置けない.</div>
         </div>
         {mode === "revise" && (
           <div className="field">
@@ -246,7 +280,7 @@ export function SubmitForm(props: Props) {
         <div className="field">
           <label htmlFor="title">タイトル</label>
           <input id="title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} />
-          <div className="hint">数式は $...$ で書ける. TeX のマクロも使える.</div>
+          <div className="hint">数式は $...$ の中に TeX の書き方で書く (Typst の原稿の数式は TeX に変換して入れる). 原稿のマクロも使える.</div>
         </div>
         <div className="field">
           <label htmlFor="subtitle">副題 (任意)</label>
@@ -261,7 +295,7 @@ export function SubmitForm(props: Props) {
           <input id="tags" type="text" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="余接複体, ∞ 圏" />
         </div>
         <div className="field">
-          <label htmlFor="abstract">概要 (Markdown と $数式$)</label>
+          <label htmlFor="abstract">概要 (Markdown と $TeX の数式$)</label>
           <textarea id="abstract" value={abstract} onChange={(e) => setAbstract(e.target.value)} />
           <button type="button" className="linklike" onClick={() => setPreview((p) => !p)}>
             {preview ? "プレビューを閉じる" : "プレビュー"}
@@ -270,7 +304,7 @@ export function SubmitForm(props: Props) {
         </div>
         {sections.length > 0 && (
           <div className="field">
-            <label>目次 (TeX の \section から)</label>
+            <label>目次 (ソースの節の見出しから)</label>
             <ol className="toc">
               {sections.map((s, i) => (
                 <li key={i}>{s}</li>

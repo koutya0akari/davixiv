@@ -1,16 +1,17 @@
 // 手元の原稿を davixiv に登録する (新規なら v1, 既存なら次の版).
 //
 //   node --env-file=.env.local scripts/upload.ts --owner you@gmail.com --category math.AG \
-//        [--cross math.AT,math.CT] [--slug name] [--tags "a,b"] [--note "変更点"] path/to/main.tex [path/to/main.pdf]
+//        [--cross math.AT,math.CT] [--slug name] [--tags "a,b"] [--note "変更点"] path/to/main.{tex,typ} [path/to/main.pdf]
 //
 // .env.local に NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SECRET_KEY (service_role の鍵) が要る.
 // --owner のアカウントは一度サイトにログインしておく.
 import { readFileSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, extname } from "node:path";
 import { parseArgs } from "node:util";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
-import { parseTex, slugFromFilename } from "../src/lib/tex.ts";
+import { MAIN_EXT, parseSource } from "../src/lib/source.ts";
+import { slugFromFilename } from "../src/lib/tex.ts";
 import { stampPdf, stampText } from "../src/lib/stamp.ts";
 
 const { values: opt, positionals } = parseArgs({
@@ -35,10 +36,10 @@ const safeName = (name: string) => name.replace(/[^A-Za-z0-9._-]+/g, "_").replac
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? fail("NEXT_PUBLIC_SUPABASE_URL がない");
 const key = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY ?? fail("SUPABASE_SECRET_KEY がない");
-const [texPath, pdfArg] = positionals;
-if (!texPath) fail("TeX ファイルを指定する");
+const [mainPath, pdfArg] = positionals;
+if (!mainPath || !MAIN_EXT.includes(extname(mainPath).toLowerCase())) fail("TeX か Typst のファイル (.tex, .typ) を指定する");
 if (!opt.owner) fail("--owner (ログインに使った Google のメールアドレス) を指定する");
-const pdfPath = pdfArg ?? texPath.replace(/\.tex$/, ".pdf");
+const pdfPath = pdfArg ?? mainPath.replace(/\.[^.]*$/, ".pdf");
 
 const sb = createClient(url, key, { auth: { persistSession: false } });
 
@@ -52,9 +53,9 @@ for (let page = 1; !ownerId; page++) {
 }
 if (!ownerId) fail(`${opt.owner} のアカウントがない (一度サイトにログインする)`);
 
-const texSource = readFileSync(texPath, "utf8");
-const info = parseTex(texSource);
-const slug = opt.slug ?? slugFromFilename(basename(texPath));
+const info = parseSource(basename(mainPath), readFileSync(mainPath, "utf8"));
+if (info.unsupported.length) console.warn(`warning: TeX の数式に変換できない名前がある: ${info.unsupported.join(", ")}`);
+const slug = opt.slug ?? slugFromFilename(basename(mainPath));
 
 const { data: existing } = await sb.from("papers").select("id, owner, category, versions(n)").eq("slug", slug).maybeSingle();
 if (existing && existing.owner !== ownerId) fail(`${slug} は別の人の原稿である`);
@@ -64,10 +65,10 @@ const n = existing ? Math.max(0, ...existing.versions.map((v: { n: number }) => 
 const stamped = await stampPdf(new Uint8Array(readFileSync(pdfPath)), stampText(slug, n, category));
 const folder = `${ownerId}/${slug}-v${n}-${randomUUID().slice(0, 8)}`;
 const pdfKey = `${folder}/${safeName(basename(pdfPath))}`;
-const texKey = `${folder}/${safeName(basename(texPath))}`;
+const sourceKey = `${folder}/${safeName(basename(mainPath))}`;
 for (const [k, body, type] of [
   [pdfKey, stamped.bytes, "application/pdf"],
-  [texKey, readFileSync(texPath), "text/plain;charset=utf-8"],
+  [sourceKey, readFileSync(mainPath), "text/plain;charset=utf-8"],
 ] as const) {
   const { error } = await sb.storage.from("papers").upload(k, body, { contentType: type });
   if (error) fail(`${k} をアップロードできない: ${error.message}`);
@@ -94,7 +95,7 @@ if (!paperId) {
 }
 const { data: ver, error: verr } = await sb
   .from("versions")
-  .insert({ paper_id: paperId, n, pdf_path: pdfKey, source_paths: [texKey], pages: stamped.pages, note: opt.note, uploaded_by: ownerId })
+  .insert({ paper_id: paperId, n, pdf_path: pdfKey, source_paths: [sourceKey], pages: stamped.pages, note: opt.note, uploaded_by: ownerId })
   .select("n")
   .single();
 if (verr) {
