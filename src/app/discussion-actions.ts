@@ -1,5 +1,5 @@
 "use server";
-// 議論 (コメント・改善提案) といいねの書き込み. 権限は supabase/schema.sql の RLS とトリガーでも守る.
+// 議論 (コメント・改善提案) といいねの書き込み. 権限は supabase/migrations の RLS とトリガーでも守る.
 import { updateTag } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 
