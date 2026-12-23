@@ -21,7 +21,8 @@ export type SubmitInput = {
   files: { n: number; pdfPath: string; sourcePaths: string[]; pages: number | null } | null;
 };
 
-export type SubmitResult = { ok: true; slug: string; n: number | null } | { ok: false; error: string };
+/** 失敗のときの registered は, 版の登録までは済んだこと (送ったファイルを消してはいけない) を表す. */
+export type SubmitResult = { ok: true; slug: string; n: number | null } | { ok: false; error: string; registered?: boolean };
 
 const clean = (xs: string[]) => [...new Set(xs.map((x) => x.trim()).filter(Boolean))];
 
@@ -135,6 +136,7 @@ export async function submitPaper(input: SubmitInput): Promise<SubmitResult> {
       updateTag("papers");
       return {
         ok: false,
+        registered: n !== null,
         error: n === null ? `情報を更新できない: ${error.message}` : `v${n} は登録したが, 情報を更新できない: ${error.message}`,
       };
     }

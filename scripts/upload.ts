@@ -4,6 +4,7 @@
 //        [--cross math.AT,math.CT] [--slug name] [--tags "a,b"] [--note "変更点"] path/to/main.{tex,typ} [path/to/main.pdf]
 //
 // .env.local に NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SECRET_KEY (service_role の鍵) が要る.
+// 改訂では, 指定しなかった著者・タグ・分野・副分野は今のまま残る (空にするなら --tags "" のように書く).
 // --owner のアカウントは一度サイトにログインしておく.
 import { readFileSync } from "node:fs";
 import { basename, extname } from "node:path";
@@ -19,9 +20,9 @@ const { values: opt, positionals } = parseArgs({
   options: {
     owner: { type: "string" },
     category: { type: "string" },
-    cross: { type: "string", default: "" },
+    cross: { type: "string" },
     slug: { type: "string" },
-    tags: { type: "string", default: "" },
+    tags: { type: "string" },
     authors: { type: "string" },
     note: { type: "string", default: "" },
   },
@@ -56,7 +57,7 @@ const info = parseSource(basename(mainPath), readFileSync(mainPath, "utf8"));
 if (info.unsupported.length) console.warn(`warning: TeX の数式に変換できない名前がある: ${info.unsupported.join(", ")}`);
 const slug = opt.slug ?? slugFromFilename(basename(mainPath));
 
-const { data: existing } = await sb.from("papers").select("id, owner, category, versions(n)").eq("slug", slug).maybeSingle();
+const { data: existing } = await sb.from("papers").select("id, owner, category, cross_lists, title, subtitle, authors, abstract, tags, versions(n)").eq("slug", slug).maybeSingle();
 if (existing && existing.owner !== ownerId) fail(`${slug} は別の人の原稿である`);
 const category = opt.category ?? existing?.category ?? fail("--category を指定する");
 const n = existing ? Math.max(0, ...existing.versions.map((v: { n: number }) => v.n)) + 1 : 1;
@@ -65,23 +66,30 @@ const stamped = await stampPdf(new Uint8Array(readFileSync(pdfPath)), stampText(
 const folder = `${ownerId}/${slug}-v${n}-${randomUUID().slice(0, 8)}`;
 const pdfKey = `${folder}/${storageName(basename(pdfPath))}`;
 const sourceKey = `${folder}/${storageName(basename(mainPath))}`;
+// 登録できなかったときは, 送ったファイルを消してから終わる.
+const uploaded: string[] = [];
+async function failAndClean(msg: string): Promise<never> {
+  if (uploaded.length) await sb.storage.from("papers").remove(uploaded);
+  return fail(msg);
+}
 for (const [k, body, type] of [
   [pdfKey, stamped.bytes, "application/pdf"],
   [sourceKey, readFileSync(mainPath), "text/plain;charset=utf-8"],
 ] as const) {
   const { error } = await sb.storage.from("papers").upload(k, body, { contentType: type });
-  if (error) fail(`${k} をアップロードできない: ${error.message}`);
+  if (error) await failAndClean(`${k} をアップロードできない: ${error.message}`);
+  uploaded.push(k);
 }
 
 const { data: prof } = await sb.from("profiles").select("display_name").eq("id", ownerId).single();
 const fields = {
   category,
-  cross_lists: list(opt.cross).filter((c) => c !== category),
-  title: info.title ?? slug,
-  subtitle: info.subtitle,
-  authors: opt.authors ? list(opt.authors) : [prof?.display_name ?? opt.owner],
-  abstract: info.abstract ?? "",
-  tags: list(opt.tags),
+  cross_lists: (opt.cross === undefined ? (existing?.cross_lists ?? []) : list(opt.cross)).filter((c: string) => c !== category),
+  title: info.title ?? existing?.title ?? slug,
+  subtitle: info.subtitle ?? existing?.subtitle ?? null,
+  authors: opt.authors ? list(opt.authors) : (existing?.authors ?? [prof?.display_name ?? opt.owner]),
+  abstract: info.abstract ?? existing?.abstract ?? "",
+  tags: opt.tags === undefined ? (existing?.tags ?? []) : list(opt.tags),
   sections: info.sections,
   macros: info.macros,
 };
@@ -89,7 +97,7 @@ const fields = {
 let paperId = existing?.id as string | undefined;
 if (!paperId) {
   const { data, error } = await sb.from("papers").insert({ slug, owner: ownerId, ...fields }).select("id").single();
-  if (error) fail(`原稿を登録できない: ${error.message}`);
+  if (error) await failAndClean(`原稿を登録できない: ${error.message}`);
   paperId = data!.id;
 }
 const { data: ver, error: verr } = await sb
@@ -98,8 +106,10 @@ const { data: ver, error: verr } = await sb
   .select("n")
   .single();
 if (verr) {
-  if (verr.message.includes("version_conflict")) fail(`ほかの版が先に登録された. もう一度実行する (アップロードした ${folder} は使われない)`);
-  fail(`版を登録できない: ${verr.message}`);
+  // 版のない原稿を残さない (サイトからの投稿と同じ).
+  if (!existing) await sb.from("papers").delete().eq("id", paperId);
+  if (verr.message.includes("version_conflict")) await failAndClean("ほかの版が先に登録された. もう一度実行する");
+  await failAndClean(`版を登録できない: ${verr.message}`);
 }
 // 既存の原稿の情報は, 版の登録が通ってから書き換える (衝突で拒まれたときに情報だけ上書きしないように).
 if (existing) {

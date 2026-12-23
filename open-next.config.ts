@@ -11,6 +11,6 @@ export default defineCloudflareConfig({
   tagCache: d1NextTagCache,
   // 古いページの作り直しは Durable Object の列で行う.
   queue: doQueue,
-  // cacheComponents (PPR) を使うので false のままにする.
+  // 有効にするとキャッシュを Next.js の手前で返す. 今は使わない.
   enableCacheInterception: false,
 });
