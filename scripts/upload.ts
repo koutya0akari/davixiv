@@ -11,6 +11,7 @@ import { basename, extname } from "node:path";
 import { parseArgs } from "node:util";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
+import { isRejected } from "../src/lib/db-error.ts";
 import { MAIN_EXT, parseSource, storageName } from "../src/lib/source.ts";
 import { slugFromFilename } from "../src/lib/tex.ts";
 import { stampPdf, stampText } from "../src/lib/stamp.ts";
@@ -106,6 +107,7 @@ const { data: ver, error: verr } = await sb
   .select("n")
   .single();
 if (verr) {
+  if (!isRejected(verr)) fail(`版を登録できたかどうかわからない (${verr.message}). /abs/${slug} に v${n} があるかを確かめる (ファイルは消していない)`);
   // 版のない原稿を残さない (サイトからの投稿と同じ).
   if (!existing) await sb.from("papers").delete().eq("id", paperId);
   if (verr.message.includes("version_conflict")) await failAndClean("ほかの版が先に登録された. もう一度実行する");

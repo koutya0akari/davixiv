@@ -1,5 +1,6 @@
 "use server";
 import { updateTag } from "next/cache";
+import { isRejected } from "@/lib/db-error";
 import { BUCKET, SLUG_RE, isOwnPath } from "@/lib/env";
 import { createClient } from "@/lib/supabase/server";
 
@@ -21,7 +22,7 @@ export type SubmitInput = {
   files: { n: number; pdfPath: string; sourcePaths: string[]; pages: number | null } | null;
 };
 
-/** 失敗のときの registered は, 版の登録までは済んだこと (送ったファイルを消してはいけない) を表す. */
+/** 失敗のときの registered は, 版の登録が済んだか, 済んだかもしれないこと (送ったファイルを消してはいけない) を表す. */
 export type SubmitResult = { ok: true; slug: string; n: number | null } | { ok: false; error: string; registered?: boolean };
 
 const clean = (xs: string[]) => [...new Set(xs.map((x) => x.trim()).filter(Boolean))];
@@ -120,6 +121,14 @@ export async function submitPaper(input: SubmitInput): Promise<SubmitResult> {
       })
       .select("n")
       .single();
+    if (error && !isRejected(error)) {
+      updateTag("papers");
+      return {
+        ok: false,
+        registered: true,
+        error: `版を登録できたかどうかわからない (${error.message}). 原稿のページを開いて, 新しい版があるかを確かめる.`,
+      };
+    }
     if (error) {
       if (input.mode === "new") await supabase.from("papers").delete().eq("id", paperId);
       if (error.message.includes("version_conflict"))
