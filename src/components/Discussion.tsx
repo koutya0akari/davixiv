@@ -10,8 +10,11 @@ import {
   setResolved,
   type ActionResult,
 } from "@/app/discussion-actions";
+import { setCommentHidden } from "@/app/moderation-actions";
+import { askAndReport } from "@/components/Moderation";
 import { supabaseConfigured } from "@/lib/env";
 import { getBrowserClient } from "@/lib/supabase/browser";
+import { useAdmin } from "@/lib/supabase/use-admin";
 
 /** サーバーで用意する 1 件のコメント (本文の HTML は KaTeX で描画済み). */
 export type CommentView = {
@@ -26,6 +29,7 @@ export type CommentView = {
   html: string;
   resolved: boolean;
   deleted: boolean;
+  hidden: boolean;
   likeCount: number;
   created: string;
   edited: boolean;
@@ -51,6 +55,8 @@ export function Discussion({ paperId, slug, ownerId, versions, macros, comments 
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const admin = useAdmin();
   const [pending, startTransition] = useTransition();
 
   const idsKey = comments.map((c) => c.id).join(",");
@@ -103,24 +109,25 @@ export function Discussion({ paperId, slug, ownerId, versions, macros, comments 
 
   const tops = comments.filter((c) => !c.parentId);
   const repliesOf = (id: string) => comments.filter((c) => c.parentId === id);
-  const isOpen = (c: CommentView) => c.kind === "suggestion" && !c.resolved && !c.deleted;
+  const gone = (c: CommentView) => c.deleted || c.hidden;
+  const isOpen = (c: CommentView) => c.kind === "suggestion" && !c.resolved && !gone(c);
   const shown = tops.filter((c) => {
-    if (c.deleted && !repliesOf(c.id).some((r) => !r.deleted)) return false;
-    if (filter === "suggestion") return c.kind === "suggestion";
+    if (gone(c) && !repliesOf(c.id).some((r) => !gone(r))) return false;
+    if (filter === "suggestion") return c.kind === "suggestion" && !gone(c);
     if (filter === "open") return isOpen(c);
     return true;
   });
-  const nSuggest = tops.filter((c) => c.kind === "suggestion" && !c.deleted).length;
+  const nSuggest = tops.filter((c) => c.kind === "suggestion" && !gone(c)).length;
   const nOpen = tops.filter(isOpen).length;
   const loginHref = `/login?next=${encodeURIComponent(`/abs/${slug}`)}`;
 
   function item(c: CommentView, isReply: boolean) {
     const mine = user === c.authorId;
     const canModerate = mine || user === ownerId;
-    if (c.deleted)
+    if (gone(c))
       return (
         <article className="comment deleted" id={`c-${c.id}`} key={c.id}>
-          <p className="muted">このコメントは削除された.</p>
+          <p className="muted">{c.deleted ? "このコメントは削除された." : "このコメントは管理者が非表示にした."}</p>
         </article>
       );
     return (
@@ -186,6 +193,24 @@ export function Discussion({ paperId, slug, ownerId, versions, macros, comments 
               削除
             </button>
           )}
+          {user && !mine && (
+            <button
+              className="linklike"
+              disabled={pending}
+              onClick={async () => {
+                const r = await askAndReport({ paperId, commentId: c.id });
+                setError(r?.error ? r.text : null);
+                setNotice(r && !r.error ? r.text : null);
+              }}
+            >
+              通報
+            </button>
+          )}
+          {admin && (
+            <button className="linklike danger" disabled={pending} onClick={() => run(() => setCommentHidden(c.id, true))}>
+              非表示 (管理者)
+            </button>
+          )}
         </footer>
       </article>
     );
@@ -197,7 +222,7 @@ export function Discussion({ paperId, slug, ownerId, versions, macros, comments 
       <div className="filters" role="tablist">
         {(
           [
-            ["all", `すべて (${tops.filter((c) => !c.deleted).length})`],
+            ["all", `すべて (${tops.filter((c) => !gone(c)).length})`],
             ["suggestion", `改善提案 (${nSuggest})`],
             ["open", `未対応 (${nOpen})`],
           ] as [Filter, string][]
@@ -209,6 +234,7 @@ export function Discussion({ paperId, slug, ownerId, versions, macros, comments 
       </div>
 
       {error && <p className="err">{error}</p>}
+      {notice && <p className="ok">{notice}</p>}
 
       {user === undefined ? null : user === null ? (
         <p className="muted">

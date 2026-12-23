@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { before, beforeEach, afterEach, test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import { AI_USES, LICENSES, REVIEW_LEVELS, trustError } from "../src/lib/trust.ts";
 
 const ALICE = "00000000-0000-4000-8000-00000000000a";
 const BOB = "00000000-0000-4000-8000-00000000000b";
@@ -33,6 +34,11 @@ const addPaper = (uid: string | null, slug: string, owner = uid) =>
   as(uid, "insert into papers (slug, owner, category, title) values ($1, $2, 'math.AG', 't') returning id, created_at", [slug, owner]);
 const addVersion = (uid: string, n = 0, path = `${uid}/x/a.pdf`) =>
   as<{ n: number }>(uid, "insert into versions (paper_id, n, pdf_path, uploaded_by) values ($1, $2, $3, $4) returning n", [PAPER, n, path, uid]);
+const admin = (uid: string) => db.query("insert into admins (user_id) values ($1)", [uid]);
+const hidePaper = (uid: string | null, hide = true) => as(uid, "select set_paper_hidden($1, $2, '理由')", [PAPER, hide]);
+const hideComment = (uid: string | null, id: string, hide = true) => as(uid, "select set_comment_hidden($1, $2)", [id, hide]);
+const counts = async () =>
+  (await as<{ all: number; open: number }>(null, `select comment_count as "all", open_suggestion_count as "open" from papers where id = $1`, [PAPER]))[0];
 const comment = (uid: string, body = "c") =>
   as<{ id: string }>(uid, "insert into comments (paper_id, author, body) values ($1, $2, $3) returning id", [PAPER, uid, body]);
 
@@ -40,9 +46,8 @@ before(async () => {
   await db.exec(readFileSync(new URL("tests/supabase-stub.sql", root), "utf8"));
   const dir = new URL("supabase/migrations/", root);
   const files = readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
-  for (const f of files) await db.exec(readFileSync(new URL(f, dir), "utf8"));
-  // 最初のファイルは, schema.sql を手で流してきた既存のデータベースにもう一度流れる.
-  await db.exec(readFileSync(new URL(files[0], dir), "utf8"));
+  // 最初のファイルは, 同じ中身の schema.sql を手で流してきたデータベースにも流れるので, 2 回流す.
+  for (const f of [files[0], ...files]) await db.exec(readFileSync(new URL(f, dir), "utf8"));
   for (const [id, name] of [[ALICE, "alice"], [BOB, "bob"], [CAROL, "carol"]])
     await db.query("insert into auth.users (id, email, raw_user_meta_data) values ($1, $2, $3)", [id, `${name}@example.com`, { full_name: name }]);
 });
@@ -152,4 +157,126 @@ test("ファイルは自分のフォルダにだけ, 容量の上限まで置け
 
 test("他人の表示名は変えられない", async () => {
   await none(as(BOB, "update profiles set display_name = 'x' where id = $1 returning id", [ALICE]));
+});
+
+test("確認の度合いなどは決まった値だけで, 投稿者だけが直せる", async () => {
+  const set = (uid: string, v: string) => as(uid, `update papers set ${v} where id = $1 returning id`, [PAPER]);
+  assert.equal((await set(ALICE, "review_level = 'proofs', ai_use = 'partial', license = 'cc-by-4.0'")).length, 1);
+  await none(set(BOB, "review_level = 'unread'"));
+  for (const v of ["review_level = 'x'", "ai_use = 'x'", "license = 'x'"]) await denied(set(ALICE, v), /check constraint/);
+});
+
+test("選択肢はデータベースの制約と同じである", async () => {
+  for (const [column, options] of [["review_level", REVIEW_LEVELS], ["ai_use", AI_USES], ["license", LICENSES]] as const)
+    for (const v of Object.keys(options)) await as(ALICE, `update papers set ${column} = $1 where id = $2`, [v, PAPER]);
+});
+
+test("新しい投稿は 3 つの申告が必須で, 既存の未記入はそのまま直せる", () => {
+  const empty = { review_level: null, ai_use: null, license: null };
+  const full = { review_level: "read", ai_use: "none", license: "reserved" } as const;
+  assert.match(trustError(empty, null) ?? "", /確認の度合い/);
+  assert.match(trustError({ ...full, license: null }, null) ?? "", /ライセンス/);
+  assert.equal(trustError(full, null), null);
+  assert.equal(trustError(empty, empty), null);
+  assert.match(trustError({ ...full, ai_use: null }, full) ?? "", /AI/);
+  assert.match(trustError({ ...full, license: "toString" as never }, null) ?? "", /不正/);
+});
+
+test("管理者だけが隠せて, 管理者には自分でなれない", async () => {
+  const [{ id }] = await comment(BOB);
+  for (const uid of [null, ALICE, BOB]) {
+    await denied(hidePaper(uid), /admin_only/);
+    await denied(hideComment(uid, id), /admin_only/);
+  }
+  await denied(as(BOB, "insert into admins (user_id) values ($1)", [BOB]));
+  await denied(as(BOB, "select * from admins"));
+  await denied(as(ALICE, "update papers set hidden_at = now() where id = $1", [PAPER]));
+  await denied(as(BOB, "update comments set hidden = true where id = $1", [id]));
+});
+
+test("隠した原稿は, 版とコメントも含めて投稿者と管理者にだけ見え, 投稿者は戻せない", async () => {
+  await comment(BOB);
+  await admin(CAROL);
+  await hidePaper(CAROL);
+  for (const table of ["papers", "versions", "comments"]) {
+    for (const uid of [null, BOB]) await none(as(uid, `select * from ${table}`));
+    for (const uid of [ALICE, CAROL]) assert.equal((await as(uid, `select * from ${table}`)).length, 1);
+  }
+  await denied(comment(BOB));
+  await denied(as(ALICE, "update papers set hidden_at = null where id = $1", [PAPER]));
+  await denied(hidePaper(ALICE, false), /admin_only/);
+  assert.equal((await as<{ hidden_reason: string }>(ALICE, "select hidden_reason from papers"))[0].hidden_reason, "理由");
+  await hidePaper(CAROL, false);
+  assert.equal((await as(null, "select * from papers where hidden_reason = ''")).length, 1);
+});
+
+test("はじめから隠れた原稿やコメントは作れない", async () => {
+  const [p] = await as<{ hidden_at: unknown }>(BOB, "insert into papers (slug, category, title, hidden_at) values ('hid', 'math.AG', 't', now()) returning hidden_at");
+  assert.equal(p.hidden_at, null);
+  const [c] = await as<{ hidden: boolean }>(BOB, "insert into comments (paper_id, body, hidden) values ($1, 'c', true) returning hidden", [PAPER]);
+  assert.equal(c.hidden, false);
+});
+
+test("隠したコメントの本文は管理者だけが読め, 元に戻せる", async () => {
+  const [{ id }] = await comment(BOB, "本文");
+  await admin(CAROL);
+  await hideComment(CAROL, id);
+  await hideComment(CAROL, id);
+  for (const uid of [null, ALICE, BOB]) assert.equal((await as<{ body: string }>(uid, "select body from comments"))[0].body, "");
+  await denied(as(null, "select * from hidden_comments"));
+  await none(as(BOB, "select * from hidden_comments"));
+  assert.equal((await as(CAROL, "select * from hidden_comments where body = '本文'")).length, 1);
+  await denied(as(BOB, "update comments set body = '書き直し' where id = $1", [id]), /comment_forbidden/);
+  assert.equal((await counts()).all, 0);
+  await hideComment(CAROL, id, false);
+  assert.equal((await as<{ body: string }>(null, "select body from comments"))[0].body, "本文");
+  assert.equal((await counts()).all, 1);
+  await none(as(CAROL, "select * from hidden_comments"));
+});
+
+test("隠したコメントを書いた人が削除すると, 控えも消える", async () => {
+  const [{ id }] = await comment(BOB);
+  await admin(CAROL);
+  await hideComment(CAROL, id);
+  await as(BOB, "update comments set deleted = true where id = $1", [id]);
+  await none(as(CAROL, "select * from hidden_comments"));
+  assert.equal((await counts()).all, 0);
+  await denied(hideComment(CAROL, id, false), /admin_missing/);
+});
+
+test("未対応の改善提案の件数は, 対応済み・非表示・削除に合わせて変わる", async () => {
+  await comment(BOB);
+  const suggest = async () =>
+    (await as<{ id: string }>(BOB, "insert into comments (paper_id, kind, body) values ($1, 'suggestion', 's') returning id", [PAPER]))[0].id;
+  const [a, b] = [await suggest(), await suggest()];
+  assert.deepEqual(await counts(), { all: 3, open: 2 });
+  await as(ALICE, "update comments set resolved = true where id = $1", [a]);
+  assert.deepEqual(await counts(), { all: 3, open: 1 });
+  await admin(CAROL);
+  await hideComment(CAROL, b);
+  assert.deepEqual(await counts(), { all: 2, open: 0 });
+  await hideComment(CAROL, b, false);
+  await as(ALICE, "update comments set resolved = false where id = $1", [a]);
+  assert.deepEqual(await counts(), { all: 3, open: 2 });
+  await as(BOB, "update comments set deleted = true where id = $1", [a]);
+  assert.deepEqual(await counts(), { all: 2, open: 1 });
+});
+
+test("通報はログインした人が送れ, 管理者だけが読んで片付けられる", async () => {
+  const send = (uid: string | null, commentId: string | null = null) =>
+    as(uid, "insert into reports (paper_id, comment_id, reason) values ($1, $2, 'r')", [PAPER, commentId]);
+  await denied(send(null));
+  await send(BOB, (await comment(BOB))[0].id);
+  await denied(as(BOB, "insert into reports (paper_id, reporter, reason) values ($1, $2, 'r')", [PAPER, ALICE]));
+  const [other] = await addPaper(CAROL, "carol-paper");
+  await denied(as(BOB, "insert into reports (paper_id, comment_id, reason) select $1, id, 'r' from comments limit 1", [other.id]), /report_target/);
+  for (const uid of [ALICE, BOB]) {
+    await none(as(uid, "select * from reports"));
+    await none(as(uid, "update reports set handled_at = now() returning id"));
+  }
+  await admin(CAROL);
+  assert.equal((await as(CAROL, "select * from reports")).length, 1);
+  assert.equal((await as(CAROL, "update reports set handled_at = now() returning id")).length, 1);
+  for (let i = 1; i < 10; i++) await send(BOB);
+  await denied(send(BOB), /report_rate/);
 });

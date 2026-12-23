@@ -21,7 +21,10 @@ export default function Guide() {
           <Link href="/submit">投稿する</Link> で TeX か Typst の主ファイル (.tex, .typ) と PDF を選ぶ. ソースからタイトル・概要・目次・数式マクロを読み取ってフォームに入れるので,
           足りないところを直す.
         </li>
-        <li>主分野 (arXiv の分類) を選び, 必要なら副分野 (cross-list) とタグを付けて送る.</li>
+        <li>主分野 (arXiv の分類) を選び, 必要なら副分野 (cross-list) とタグを付ける.</li>
+        <li>
+          確認の度合い, AI の利用, ライセンスを選んで送る. 選び方は <Link href="/rules">投稿の決まり</Link> にある.
+        </li>
       </ol>
       <p>PDF の 1 ページ目の左余白には「davixiv:スラッグv版番号 [分野] 日付」が印字される. 手元の PDF がどの版かがわかる.</p>
       <h2>改訂する</h2>
