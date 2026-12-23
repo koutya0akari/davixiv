@@ -98,6 +98,11 @@ test("#set document と見出しの概要", () => {
   assert.deepEqual(p.sections, ["定義", "応用"]);
 });
 
+test("空の括弧は, 参照を消した跡だけを取り除く", () => {
+  const p = parseTypst("#abstract[$f()$ と $()$ と `g()` を定理 (@thm) で使う.]\n= A\n本文 <thm>");
+  assert.equal(p.abstract, "$f ()$ と $()$ と `g()` を定理 で使う.");
+});
+
 test("別の .typ の #let を使う", () => {
   const main = "#import \"macros.typ\": *\n#abstract[$cF$]";
   assert.deepEqual(parseTypst(main).unsupported, ["cF"]);

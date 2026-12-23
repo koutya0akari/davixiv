@@ -1,7 +1,7 @@
 // Typst のソースから, サイトに載せる情報 (タイトル, 概要, 節の見出し, 数式マクロ) を読み取る.
 // 数式は TeX に変換して返すので, 保存と表示は TeX の原稿と同じ仕組みで扱える.
 // 完全な Typst の解釈はしない. 読み取れなかった項目は投稿フォームで手で直す.
-import type { TexInfo } from "./tex.ts";
+import { MATH_SPLIT, type TexInfo } from "./tex.ts";
 import {
   balancedEnd,
   codePoint,
@@ -285,8 +285,13 @@ const CJK = "[\\u3000-\\u30ff\\u3400-\\u9fff\\uff00-\\uffef]";
 // 和文の途中の改行は空白にしない.
 const joinCjk = (s: string) => s.replace(new RegExp(`(${CJK})[ \\t]*\\n[ \\t]*(?=${CJK})`, "g"), "$1");
 const oneLine = (s: string) => joinCjk(s).replace(/\s+/g, " ").trim();
-/** 番号のわからない相互参照を消した跡の空の括弧を取り除く. */
-const dropEmptyRefs = (s: string) => s.replace(/\s*[(（]\s*(?:定理|命題|補題|系|定義|注意|例|§|節)?\s*[)）]/g, "");
+const KEEP = new RegExp(`(${MATH_SPLIT.source.slice(1, -1)}|\`+[^\`]*\`+)`);
+/** 番号のわからない相互参照を消した跡の空の括弧を取り除く. 数式とコードの中の括弧 (f() など) は残す. */
+const dropEmptyRefs = (s: string) =>
+  s
+    .split(KEEP)
+    .map((seg, k) => (k % 2 ? seg : seg.replace(/\s*[(（]\s*(?:定理|命題|補題|系|定義|注意|例|§|節)?\s*[)）]/g, "")))
+    .join("");
 
 function toMarkdown(src: string, doc: Doc): string {
   // 字下げが残ると Markdown のコードになるので, そろえて取り除く.
