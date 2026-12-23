@@ -141,6 +141,16 @@ test("保存する名前は拡張子を保ち, 重ならない", () => {
   assert.deepEqual(names.map((n) => storageName(n, taken)), ["source.pdf", "source.tex", "source.bib", "source-2.tex", "my_paper.v2.typ", "a.sty"]);
 });
 
+test("コードの中の attach の添字を残す", () => {
+  const p = parseTypst("#let closure(x) = math.attach(x, t: $star$)\n#let low(x, i) = math.attach(x, b: i, tl: [*], t: none)\n#abstract[$closure(y)$]");
+  assert.equal(p.abstract, "${{{y}}^{\\star}}$");
+  assert.equal(p.macros["\\closure"], "{#1}^{\\star}");
+  assert.match(p.macros["\\low"], /\{#1\}_\{#2\}$/);
+  assert.deepEqual(p.unsupported, []);
+  assert.deepEqual(parseTypst("#let f(x) = math.attach(x, t: foo)\n#abstract[$f(y)$]").unsupported, ["foo"]);
+  assert.deepEqual(parseTypst('#let m(x) = math.mat(delim: "[", x)\n#abstract[$m(y)$]').unsupported, []);
+});
+
 test("別の .typ の #let を使う", () => {
   const main = "#import \"macros.typ\": *\n#abstract[$cF$]";
   assert.deepEqual(parseTypst(main).unsupported, ["cF"]);
