@@ -66,17 +66,14 @@ export function MyPage() {
       </form>
 
       <h2>自分の原稿</h2>
-      <p>
+      <p className="button-row">
         <Link className="button" href="/submit">
           新しく投稿する
         </Link>
         {admin && (
-          <>
-            {" "}
-            <Link className="button secondary" href="/admin">
-              通報と非表示 (管理者)
-            </Link>
-          </>
+          <Link className="button secondary" href="/admin">
+            通報と非表示 (管理者)
+          </Link>
         )}
       </p>
       {listMsg && <p className={listMsg.error ? "err" : "ok"}>{listMsg.text}</p>}
