@@ -234,3 +234,7 @@ span.like.small { cursor: default; }
 .trust + .hint { font-size: 0.8rem; color: var(--muted); margin: 4px 0 0; }
 .moderation { margin-top: 20px; font-size: 0.85rem; display: flex; gap: 6px 16px; flex-wrap: wrap; }
 .quote { flex-basis: 100%; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.9rem; }
+
+/* 通知 */
+.badge.unread { margin-left: 4px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

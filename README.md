@@ -18,6 +18,7 @@
 | `wrangler.jsonc`, `open-next.config.ts` | Cloudflare Workers の設定 (OpenNext) |
 | `src/app/actions.ts` | 投稿・改訂の登録 (サーバーアクション. ログインと所有者を確かめる) |
 | `src/app/discussion-actions.ts`, `src/components/Discussion.tsx` | 議論 (コメントと改善提案) といいね |
+| `src/app/notifications/`, `src/lib/supabase/notifications.ts` | コメントの通知と未読の件数 |
 | `src/lib/trust.ts` | 確認の度合い・AI の利用・ライセンスの選択肢 |
 | `src/app/moderation-actions.ts`, `src/app/admin/` | 通報と, 管理者による非表示 |
 | `src/components/SubmitForm.tsx` | 投稿フォーム. PDF とソースはブラウザから Supabase Storage へ直接送る |
@@ -181,4 +182,4 @@ node --env-file=.env.local scripts/upload.ts --owner you@gmail.com --category ma
 - 1 人が置けるファイルは合計 200MB まで (マイグレーションの `papers_storage_quota` で決めている).
 - 大きさの上限 (著者 100 人, タグ 50 個, 副分野 10 個, 目次 500 項目, ソース 50 個など) はマイグレーションの check 制約と `src/app/actions.ts` の `LIMITS` の両方にある. 変えるときは両方を直す.
 - 原稿のソースとして置けるのは `.tex .typ .bib .bbl .sty .cls .bst .yml .yaml .csl .txt`. 画像は置けない.
-- コメントが付いても投稿者への通知はない.
+- コメントの通知はサイトの中だけで, メールは送らない. 改善提案が対応済みになったことや, コメントの書き直しは通知しない.
