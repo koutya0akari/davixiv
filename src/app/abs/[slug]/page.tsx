@@ -85,6 +85,12 @@ async function AbsBody({ params }: Pick<PageProps<"/abs/[slug]">, "params">) {
               ))}
             </p>
           )}
+          {/* 狭い画面では右の欄が目次の下に回るので, PDF のボタンだけをここに出す. */}
+          {v && (
+            <a className="button pdf-narrow" href={`/pdf/${p.slug}`}>
+              PDF を開く (v{v.n})
+            </a>
+          )}
           {p.abstract && (
             <>
               <h2>概要</h2>
@@ -106,7 +112,7 @@ async function AbsBody({ params }: Pick<PageProps<"/abs/[slug]">, "params">) {
         </div>
         <aside className="abs-side">
           {v && (
-            <a className="button" href={`/pdf/${p.slug}`}>
+            <a className="button pdf-wide" href={`/pdf/${p.slug}`}>
               PDF を開く (v{v.n})
             </a>
           )}

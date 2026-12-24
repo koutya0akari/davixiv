@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import "katex/dist/katex.min.css";
 import "./globals.css";
-import { UserMenu } from "@/components/UserMenu";
+import { SiteNav } from "@/components/SiteNav";
 import { supabaseConfigured } from "@/lib/env";
 
 export const metadata: Metadata = {
@@ -20,11 +20,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               davixiv
             </Link>
             <span className="brand-sub">数学の原稿置き場</span>
-            <nav>
-              <Link href="/list">分野</Link>
-              <Link href="/guide">使い方</Link>
-              <UserMenu />
-            </nav>
+            <SiteNav />
           </div>
         </header>
         {!supabaseConfigured && (

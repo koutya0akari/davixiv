@@ -6,22 +6,23 @@ import { supabaseConfigured } from "@/lib/env";
 import { getBrowserClient } from "@/lib/supabase/browser";
 import { countUnread, onNotificationsChanged } from "@/lib/supabase/notifications";
 
-type State = { status: "loading" } | { status: "out" } | { status: "in"; name: string };
+export type Account = { status: "loading" } | { status: "out" } | { status: "in"; name: string };
 
-export function UserMenu() {
-  const [state, setState] = useState<State>(supabaseConfigured ? { status: "loading" } : { status: "out" });
+/** ログイン中の利用者と, 未読の通知の件数. */
+export function useAccount(): { account: Account; unread: number } {
+  const [account, setAccount] = useState<Account>(supabaseConfigured ? { status: "loading" } : { status: "out" });
   const [unread, setUnread] = useState(0);
   const pathname = usePathname();
-  const loggedIn = state.status === "in";
+  const loggedIn = account.status === "in";
 
   useEffect(() => {
     if (!supabaseConfigured) return;
     const supabase = getBrowserClient();
     const load = async () => {
       const { data } = await supabase.auth.getUser();
-      if (!data.user) return setState({ status: "out" });
+      if (!data.user) return setAccount({ status: "out" });
       const { data: prof } = await supabase.from("profiles").select("display_name").eq("id", data.user.id).maybeSingle();
-      setState({ status: "in", name: prof?.display_name ?? data.user.email ?? "?" });
+      setAccount({ status: "in", name: prof?.display_name ?? data.user.email ?? "?" });
     };
     load();
     const { data: sub } = supabase.auth.onAuthStateChange(() => load());
@@ -36,8 +37,12 @@ export function UserMenu() {
     return onNotificationsChanged(refresh);
   }, [loggedIn, pathname]);
 
-  if (state.status === "loading") return <span className="user-menu muted">…</span>;
-  if (state.status === "out")
+  return { account, unread: loggedIn ? unread : 0 };
+}
+
+export function UserMenu({ account, unread }: { account: Account; unread: number }) {
+  if (account.status === "loading") return <span className="user-menu muted">…</span>;
+  if (account.status === "out")
     return (
       <span className="user-menu">
         <Link href="/login">ログイン</Link>
@@ -49,8 +54,8 @@ export function UserMenu() {
       <Link href="/notifications">
         通知{unread > 0 && <span className="badge open unread">{unread}<span className="sr-only"> 件の未読</span></span>}
       </Link>
-      <Link href="/me" title="管理画面">
-        {state.name}
+      <Link className="user-name" href="/me" title="管理画面">
+        {account.name}
       </Link>
       <button
         className="linklike"

@@ -57,8 +57,11 @@ main.wrap { min-height: 70vh; padding-bottom: 48px; }
 .brand { font-family: var(--serif); font-weight: 700; font-size: 1.5rem; color: var(--fg); letter-spacing: 0.02em; }
 .brand:hover { text-decoration: none; }
 .brand-sub { color: var(--muted); font-size: 0.85rem; }
-.bar nav { margin-left: auto; display: flex; gap: 18px; align-items: baseline; }
+.site-nav { margin-left: auto; }
+.site-nav nav { display: flex; gap: 18px; align-items: baseline; white-space: nowrap; }
 .user-menu { display: inline-flex; gap: 14px; align-items: baseline; }
+.user-name { max-width: 12em; overflow: hidden; text-overflow: ellipsis; }
+.menu-button { display: none; }
 .muted { color: var(--muted); }
 .linklike { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
 .linklike:hover { text-decoration: underline; }
@@ -69,7 +72,7 @@ main.wrap { min-height: 70vh; padding-bottom: 48px; }
 .intro { margin: 22px 0 6px; color: var(--muted); }
 .filter { width: 100%; max-width: 520px; padding: 8px 12px; font: inherit; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--fg); }
 .cols { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 40px; }
-@media (max-width: 860px) { .cols { grid-template-columns: 1fr; } }
+@media (max-width: 860px) { .cols { grid-template-columns: minmax(0, 1fr); } }
 
 .catalog .group h3 { margin: 1.1em 0 0.3em; }
 .catalog ul { list-style: none; margin: 0; padding: 0; }
@@ -108,7 +111,7 @@ table.cats tr.none a { color: var(--muted); }
 
 /* ---------------------------------------------------------------- abs page */
 .abs { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 40px; margin-top: 10px; }
-@media (max-width: 860px) { .abs { grid-template-columns: 1fr; } }
+@media (max-width: 860px) { .abs { grid-template-columns: minmax(0, 1fr); } }
 .ident { font-family: var(--mono); font-size: 0.85rem; color: var(--muted); margin-top: 14px; }
 .abs h1.title { font-family: var(--serif); font-size: 1.75rem; margin: 0.2em 0 0.1em; }
 .subtitle { font-size: 1.05rem; color: var(--muted); margin: 0 0 0.4em; }
@@ -117,6 +120,12 @@ table.cats tr.none a { color: var(--muted); }
 .tags { display: flex; gap: 6px; flex-wrap: wrap; }
 .abstract { font-size: 0.98rem; }
 .abstract p { margin: 0.5em 0; }
+/* 画面より広い数式・コード・表は, ページではなくその中だけを横に動かす. */
+.abstract, h1, .entry-title, .mine { overflow-wrap: anywhere; }
+.abstract .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
+.abstract pre { overflow-x: auto; padding: 8px 12px; background: var(--accent-soft); border-radius: var(--radius); }
+.abstract pre code { padding: 0; background: none; }
+.abstract table { display: block; overflow-x: auto; overflow-wrap: normal; }
 .toc { padding-left: 1.6em; font-size: 0.95rem; }
 .abs-side { border-left: 1px solid var(--line); padding-left: 24px; }
 @media (max-width: 860px) { .abs-side { border-left: 0; padding-left: 0; } }
@@ -131,7 +140,10 @@ table.cats tr.none a { color: var(--muted); }
 .button:hover { text-decoration: none; filter: brightness(1.08); }
 .button.secondary { background: transparent; color: var(--accent); }
 .button:disabled { opacity: 0.5; cursor: default; }
-.abs-side .button { display: block; text-align: center; margin: 14px 0 8px; }
+.abs-side .button, .pdf-narrow { display: block; text-align: center; margin: 14px 0 8px; }
+.button-row { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (min-width: 861px) { .pdf-narrow { display: none; } }
+@media (max-width: 860px) { .abs-side .pdf-wide { display: none; } }
 
 /* ---------------------------------------------------------------- forms */
 .form { max-width: 760px; }
@@ -201,7 +213,7 @@ span.like.small { cursor: default; }
 .comment .when { color: var(--muted); }
 .comment-body { margin: 4px 0 6px; }
 .comment-body p { margin: 0.4em 0; }
-.comment footer { display: flex; gap: 14px; align-items: center; font-size: 0.82rem; }
+.comment footer { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; font-size: 0.82rem; }
 .comment.suggestion { border-left: 3px solid var(--warn); padding-left: 10px; }
 .comment.deleted { font-size: 0.85rem; }
 .badge { font-size: 0.72rem; padding: 0 7px; border-radius: 3px; border: 1px solid var(--line); color: var(--muted); }
@@ -210,7 +222,7 @@ span.like.small { cursor: default; }
 .badge.open { color: var(--warn); border-color: var(--warn); }
 .badge.done { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .badge.loc { color: var(--fg); }
-.replies { margin: 8px 0 0 22px; padding-left: 12px; border-left: 2px solid var(--line); display: grid; gap: 10px; }
+.replies { margin: 8px 0 0 22px; padding-left: 12px; border-left: 2px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 
 /* 削除 (改訂のページの下, 投稿者だけに見える) */
 .danger-zone { margin-top: 48px; border: 1px solid var(--danger); border-radius: var(--radius); padding: 4px 18px 12px; }
@@ -238,3 +250,64 @@ span.like.small { cursor: default; }
 /* 通知 */
 .badge.unread { margin-left: 4px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---------------------------------------------------------------- 狭い画面 (スマホ) */
+@media (max-width: 720px) {
+  .wrap { padding-left: 16px; padding-right: 16px; }
+  h1, .abs h1.title { font-size: 1.4rem; }
+
+  /* ヘッダー: メニューはボタンで開き, 本文の上に重ねる. */
+  .site-header { position: relative; }
+  .bar { align-items: center; flex-wrap: nowrap; padding-top: 6px; padding-bottom: 6px; }
+  .brand-sub { white-space: nowrap; }
+  .menu-button {
+    position: relative; display: grid; place-items: center; width: 44px; height: 44px; margin-right: -10px; padding: 0;
+    background: none; border: 0; border-radius: var(--radius); color: var(--fg); cursor: pointer;
+  }
+  .menu-icon, .menu-icon::before, .menu-icon::after { width: 22px; height: 2px; border-radius: 1px; background: currentColor; }
+  .menu-icon { position: relative; }
+  .menu-icon::before, .menu-icon::after { content: ""; position: absolute; left: 0; }
+  .menu-icon::before { top: -7px; }
+  .menu-icon::after { top: 7px; }
+  .menu-button[aria-expanded="true"] .menu-icon { background: transparent; }
+  .menu-button[aria-expanded="true"] .menu-icon::before { top: 0; transform: rotate(45deg); }
+  .menu-button[aria-expanded="true"] .menu-icon::after { top: 0; transform: rotate(-45deg); }
+  .menu-unread {
+    position: absolute; top: 2px; right: 0; min-width: 18px; padding: 0 5px; border-radius: 9px;
+    font-size: 0.7rem; line-height: 18px; text-align: center; background: var(--danger); color: var(--bg);
+  }
+  .site-nav nav { display: none; }
+  .site-nav nav.open {
+    display: block; position: absolute; z-index: 10; top: 100%; left: 0; right: 0; padding: 4px 16px 10px;
+    background: var(--panel); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+    box-shadow: 0 8px 16px rgb(0 0 0 / 0.12);
+  }
+  .user-menu { display: block; }
+  .site-nav nav a, .site-nav nav button, .user-menu.muted {
+    display: block; width: 100%; max-width: none; padding: 10px 0; text-align: left; border-bottom: 1px solid var(--line);
+  }
+  .site-nav nav .user-menu > :last-child { border-bottom: 0; }
+
+  /* 16px より小さい入力欄に触れると, iPhone の Safari が画面を拡大してしまう. */
+  input, select, textarea, .field textarea, .composer textarea, .composer-opts select { font-size: 16px; }
+  input[type="file"] { max-width: 100%; }
+  .form fieldset { min-width: 0; padding: 10px 12px 14px; }
+
+  /* 分野の表: 説明を名前の下に回す. */
+  table.cats, table.cats tbody { display: block; }
+  table.cats tr { display: grid; grid-template-columns: 6.5em minmax(0, 1fr) auto; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  table.cats td { padding: 0; border-bottom: 0; }
+  table.cats td.code, table.cats td.count { width: auto; }
+  table.cats td.desc { grid-row: 2; grid-column: 2 / -1; }
+
+  /* 指で押しやすいように, 小さなリンクとボタンの間を空ける. */
+  .catalog li { padding: 5px 0; }
+  .comment footer .linklike { padding: 6px 0; }
+  .like.small { padding: 3px 11px; }
+  .filters button { padding: 5px 12px; }
+  .mine li { gap: 4px 14px; }
+  .mine .linklike { padding: 4px 0; }
+  .replies { margin-left: 4px; }
+  .danger-row { flex-wrap: wrap; }
+  .loc-input { min-width: 100%; }
+}
